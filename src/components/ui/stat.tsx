@@ -4,9 +4,9 @@ export function Stat({ label, value, detail, className }: {
   label: string; value: React.ReactNode; detail?: React.ReactNode; className?: string;
 }) {
   return (
-    <div className={cn("rounded-lg border bg-surface px-4 py-3", className)}>
-      <div className="text-[12px] text-fg-muted">{label}</div>
-      <div className="mt-1 font-mono text-xl font-medium tabular tracking-tight">{value}</div>
+    <div className={cn("rounded-lg border bg-surface px-4 py-4", className)}>
+      <div className="eyebrow">{label}</div>
+      <div className="mt-2 font-mono text-2xl font-medium tabular tracking-tight">{value}</div>
       {detail && <div className="mt-0.5 text-[12px] text-fg-subtle">{detail}</div>}
     </div>
   );

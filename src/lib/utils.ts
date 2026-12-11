@@ -21,3 +21,21 @@ export function formatDate(iso: string): string {
 export function initials(name: string): string {
   return name.split(/\s+/).map((p) => p[0]).slice(0, 2).join("").toUpperCase();
 }
+
+export function daysUntil(iso: string, now = new Date()): string {
+  const days = Math.ceil((new Date(iso).getTime() - now.getTime()) / 86_400_000);
+  if (days < 0) return "ended";
+  if (days === 0) return "today";
+  if (days === 1) return "in 1 day";
+  return `in ${days} days`;
+}
+
+export function formatDateTime(iso: string): string {
+  return new Date(iso).toLocaleString("en-US", {
+    month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "UTC", timeZoneName: "short",
+  });
+}
+
+export function percent(n: number): string {
+  return `${Math.round(n * 100)}%`;
+}

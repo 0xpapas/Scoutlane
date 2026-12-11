@@ -1,34 +1,38 @@
 # Roadmap
 
-Each milestone is independently shippable and tested. Nothing is deployed publicly without founder approval.
+Goal of the first real milestone: **one company pays for one successful introduction through Scoutlane.** Each step is independently shippable and tested. Nothing is deployed publicly, and no real payment is processed, without founder approval.
 
-## Phase 1: Foundation
-- [x] **M1 Foundation** (this release): repository, architecture, schema + RLS + privileged functions, database security tests, domain rules + tests, design system (light/dark), all 12 core pages on fictional data, docs.
-- [ ] **M1.1 Founder decisions**: resolve the open decisions in PRODUCT_SPEC.md; adjust defaults.
+## Done
+- [x] **M1 Foundation** (recruiting prototype, tag `recruiting-m1`): stack, design system, schema patterns, security test harness.
+- [x] **M1.5 Pivot to warm introductions** (this release): new schema and rules, all public, Scout, Company and Admin pages, the full introduction journey clickable on an in-memory demo backend, 38 tests.
 
-## Phase 2: Marketplace MVP
-- [ ] **M2 Auth and persistence**: create Supabase dev + staging projects; magic-link auth; `proxy.ts` session refresh; onboarding (employer org creation / scout profile); `queries.ts` switched to Supabase; `seed.sql` from fixtures; route guards per role.
-- [ ] **M3 Bounties end-to-end**: create/edit draft → submit for review → admin approve → marketplace; save/follow bounties; URL-synced filters; per-page metadata.
-- [ ] **M4 Submissions end-to-end**: server action with zod; identifier hashing; résumé upload to private storage; consent email (Resend) + confirmation page; duplicate pre-check UI.
-- [ ] **M5 Employer review**: pipeline actions via `transition_submission`; rejection reasons; candidate detail with signed résumé link; team invitations.
-- [ ] **M6 Basic admin**: verification queue, bounty review, user management actions (wired).
+## Phase 1: Companies publish campaigns
+- [ ] **M2 Accounts and persistence**: Supabase dev + staging projects; magic-link sign-in; `proxy.ts` session refresh; onboarding (company creation, Scout application); `queries.ts`/`actions.ts` switched from the demo store to Supabase; `seed.sql` from fixtures; route guards per role.
+- [ ] Campaign editing for drafts; logo upload; campaign review queue wired to email.
 
-## Phase 3: Marketplace operations
-- [ ] Notifications (in-app + email) · messaging threads
-- [ ] Attribution disputes workflow · direct-applicant conflict claims
-- [ ] Reputation computation and public profile signals
-- [ ] Earnings dashboards on live ledger · scheduled job moving guarantee-elapsed hires to `bounty_payable` for admin approval
-- [ ] Audit log viewer with filters · suspicious-activity rules (duplicate bursts, consent anomalies)
-- [ ] Candidate privacy portal: consent withdrawal, access, deletion
+## Phase 2: Scouts browse and submit
+- [ ] Scout application and verification (employment evidence).
+- [ ] Prospect identifier hashing on the server (`IDENTIFIER_PEPPER`); duplicate pre-check before submitting.
 
-## Phase 4: Integrations and commercialization (each needs founder approval)
-- [ ] Stripe Connect (Express) payouts and employer invoicing: **real money, explicit approval required**
-- [ ] ATS integrations (Greenhouse, Lever, Ashby)
-- [ ] Company analytics · advanced search (Postgres full-text first)
-- [ ] Enterprise orgs: SSO, granular permissions, multiple teams
+## Phase 3: Companies approve and track meetings
+- [ ] Prospect consent email (Resend) with a signed, single-use link; reminders and expiry.
+- [ ] Notifications by email; team invitations.
+- [ ] Meeting times stored with time zones from the user's browser.
 
-## Known gaps in M1
-- Auth pages are visual only; dashboards show a fixed demo identity.
-- Forms validate but do not persist.
-- Dynamic pages use the default browser tab title.
-- Mobile navigation scrolls horizontally; it needs a menu.
+## Phase 4: Scoutlane verifies outcomes and manages rewards
+- [ ] Meeting-verification evidence (decided by the founder) and dispute window.
+- [ ] Manual invoicing to the first company outside the app, recorded against the simulated ledger. **This is the first-dollar milestone.**
+- [ ] Reputation shown to companies; suspicious-activity rules.
+- [ ] Prospect privacy portal: withdraw consent, access, deletion.
+
+## Phase 5: Integrations and automation (each needs founder approval)
+- [ ] Stripe Connect payouts and company billing: **real money, explicit approval required**
+- [ ] CRM integrations (Salesforce, HubSpot) to verify meetings and deals
+- [ ] Campaign/Scout matching and recommendations
+- [ ] Enterprise features: SSO, granular permissions, volume pricing
+
+## Known gaps in this release
+- No sign-in: each workspace acts as a fixed demo identity; demo changes reset on server restart.
+- Settings pages that need accounts show what will be there, not working controls.
+- Meeting times entered in a form are read in the server's time zone and shown in UTC.
+- Messaging between companies and Scouts is not built.

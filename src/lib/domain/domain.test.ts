@@ -1,101 +1,83 @@
 import { describe, expect, it } from "vitest";
-import { computeSplit, formatMoney } from "./money";
-import { canTransition, nextStatuses, SUBMISSION_STATUSES } from "./submission-status";
-import { candidateIdentifiers, normalizeLinkedIn, normalizePhone, ownershipExpiry, resolveAttribution } from "./attribution";
-import { bountyDraftSchema, candidateSubmissionSchema } from "@/lib/validation/schemas";
+import {
+  domainFromEmail, isExcludedAccount, normalizeDomain, normalizeEmail, normalizeLinkedIn,
+  prospectIdentifiers, resolveAttribution,
+} from "./attribution";
+import { canApproveAnother, capacity } from "./campaign";
+import { canTransition, nextDealStages, nextStatuses, requiresNote } from "./introduction-status";
+import { computeSplit, formatBps, formatMoney } from "./money";
 
-describe("computeSplit", () => {
-  it("matches the brief's example: $20k bounty → $15k scout, $5k platform", () => {
-    expect(computeSplit(2_000_000)).toEqual({ bountyCents: 2_000_000, platformFeeCents: 500_000, scoutRewardCents: 1_500_000 });
+describe("money", () => {
+  it("splits the illustrative $750 meeting: $150 platform, $600 Scout", () => {
+    expect(computeSplit(75_000)).toEqual({ grossCents: 75_000, platformFeeCents: 15_000, scoutRewardCents: 60_000 });
   });
-  it("applies the minimum fee to small bounties", () => {
-    expect(computeSplit(300_000).platformFeeCents).toBe(100_000);
+  it("applies a minimum fee and rejects bad input", () => {
+    expect(computeSplit(10_000, { platformFeeBps: 1000, minPlatformFeeCents: 5_000 }).platformFeeCents).toBe(5_000);
+    expect(() => computeSplit(1.5)).toThrow();
+    expect(() => computeSplit(1_000, { platformFeeBps: 0, minPlatformFeeCents: 5_000 })).toThrow();
   });
-  it("is configurable", () => {
-    expect(computeSplit(1_000_000, { platformFeeBps: 1500, minPlatformFeeCents: 0 }).scoutRewardCents).toBe(850_000);
-  });
-  it("rejects fractional cents and bounties below the minimum fee", () => {
-    expect(() => computeSplit(10.5)).toThrow();
-    expect(() => computeSplit(50_000)).toThrow(/minimum/);
-  });
-  it("formats money", () => {
-    expect(formatMoney(1_500_000)).toBe("$15,000");
+  it("formats", () => {
+    expect(formatMoney(60_000)).toBe("$600");
+    expect(formatBps(2000)).toBe("20%");
   });
 });
 
-describe("submission lifecycle", () => {
-  it("employers advance stage by stage but cannot release payment", () => {
-    expect(canTransition("submitted", "under_review", "employer")).toBe(true);
-    expect(canTransition("submitted", "hired", "employer")).toBe(false);
-    expect(canTransition("guarantee_period", "bounty_payable", "employer")).toBe(false);
+describe("lifecycle", () => {
+  it("Scouts cannot approve or verify their own introductions", () => {
+    expect(canTransition("proposed", "approved", "scout")).toBe(false);
+    expect(canTransition("meeting_completed", "qualification_verified", "company")).toBe(false);
+    expect(canTransition("meeting_completed", "qualification_verified", "admin")).toBe(true);
   });
-  it("only admins release and mark bounties paid", () => {
-    expect(canTransition("guarantee_period", "bounty_payable", "admin")).toBe(true);
-    expect(canTransition("bounty_payable", "bounty_paid", "admin")).toBe(true);
+  it("only the prospect (system) moves an approved introduction to confirmed", () => {
+    expect(nextStatuses("approved", "system")).toEqual(["consent_confirmed", "withdrawn"]);
+    expect(canTransition("approved", "consent_confirmed", "company")).toBe(false);
   });
-  it("scouts can only withdraw, and not after an offer is accepted", () => {
-    expect(nextStatuses("interviewing", "scout")).toEqual(["withdrawn"]);
-    expect(nextStatuses("offer_accepted", "scout")).toEqual([]);
+  it("paid rewards are final", () => {
+    for (const a of ["company", "scout", "admin", "system"] as const) expect(nextStatuses("reward_paid", a)).toEqual([]);
   });
-  it("terminal states have no exits", () => {
-    for (const actor of ["employer", "scout", "admin"] as const) {
-      expect(nextStatuses("bounty_paid", actor)).toEqual([]);
-      expect(nextStatuses("withdrawn", actor)).toEqual([]);
-    }
+  it("requires reasons for negative outcomes", () => {
+    expect(requiresNote("rejected")).toBe(true);
+    expect(requiresNote("meeting_completed")).toBe(false);
   });
-  it("every status is reachable from submitted", () => {
-    const seen = new Set(["submitted"]);
-    const queue = ["submitted"] as (typeof SUBMISSION_STATUSES)[number][];
-    while (queue.length) {
-      const s = queue.shift()!;
-      for (const actor of ["employer", "scout", "admin"] as const)
-        for (const n of nextStatuses(s, actor)) if (!seen.has(n)) { seen.add(n); queue.push(n); }
-    }
-    expect([...seen].sort()).toEqual([...SUBMISSION_STATUSES].sort());
+  it("deal stages only open after a meeting", () => {
+    expect(nextDealStages("meeting_scheduled", "none", "company")).toEqual([]);
+    expect(nextDealStages("meeting_completed", "none", "company")).toEqual(["opportunity_created"]);
+    expect(nextDealStages("reward_paid", "opportunity_created", "scout")).toEqual([]);
+  });
+});
+
+describe("campaign capacity", () => {
+  const c = { meetingBountyCents: 75_000, budgetCents: 300_000, maxIntroductions: 10 };
+  it("is limited by whichever runs out first: budget or cap", () => {
+    expect(capacity(c, ["approved", "proposed", "rejected"]).remainingSlots).toBe(3);
+    expect(canApproveAnother(c, ["approved", "approved", "reward_paid", "disputed"])).toBe(false);
+    expect(capacity({ ...c, maxIntroductions: 1 }, []).remainingSlots).toBe(1);
   });
 });
 
 describe("attribution", () => {
-  const day = 86_400_000;
-  const t0 = new Date("2026-06-01T00:00:00Z");
-  const prior = [
-    { id: "p1", scoutId: "A", orgId: "org", identifiers: ["ada@x.io"], submittedAt: t0, ownershipExpiresAt: ownershipExpiry(t0, 180), status: "rejected" },
-  ];
   it("normalises identifiers", () => {
-    expect(normalizeLinkedIn("https://www.LinkedIn.com/in/Ada-Lovelace/")).toBe("linkedin:ada-lovelace");
-    expect(normalizePhone("+1 (415) 555-0100")).toBe("phone:14155550100");
-    expect(candidateIdentifiers({ email: " Ada@X.io " })).toEqual([{ kind: "email", value: "ada@x.io" }]);
+    expect(normalizeEmail(" Dana@Example.COM ")).toBe("dana@example.com");
+    expect(normalizeLinkedIn("https://www.linkedin.com/in/Dana-K/")).toBe("linkedin:dana-k");
+    expect(normalizeDomain("https://www.Acme.com/about")).toBe("acme.com");
+    expect(domainFromEmail("x@Sub.Acme.com")).toBe("sub.acme.com");
+    expect(prospectIdentifiers({ email: "a@b.co", phone: "+1 (415) 555-0100" }).map((i) => i.kind)).toEqual(["email", "phone"]);
   });
-  it("first scout keeps ownership inside the window, even after a rejection", () => {
-    const r = resolveAttribution({ scoutId: "B", orgId: "org", identifiers: ["ada@x.io"] }, prior, new Date(t0.getTime() + 30 * day));
-    expect(r.kind).toBe("duplicate");
-  });
-  it("ownership lapses after the window", () => {
-    const r = resolveAttribution({ scoutId: "B", orgId: "org", identifiers: ["ada@x.io"] }, prior, new Date(t0.getTime() + 181 * day));
-    expect(r.kind).toBe("clear");
-  });
-  it("is scoped to one employer", () => {
-    const r = resolveAttribution({ scoutId: "B", orgId: "other", identifiers: ["ada@x.io"] }, prior, t0);
-    expect(r.kind).toBe("clear");
-  });
-});
 
-describe("validation", () => {
-  it("requires explicit consent attestation", () => {
-    const base = {
-      bountyId: "6f1c2b8e-3d4a-4f5b-9c6d-7e8f9a0b1c2d", fullName: "Ada L", email: "ada@x.io", currentTitle: "Engineer",
-      location: "Berlin", yearsExperience: 8, relationship: "worked_together",
-      pitch: "Worked with Ada for three years on a high-throughput ledger; she led the migration.",
-    };
-    expect(candidateSubmissionSchema.safeParse(base).success).toBe(false);
-    expect(candidateSubmissionSchema.safeParse({ ...base, consentAttested: true }).success).toBe(true);
+  it("earliest live claim at the same company wins", () => {
+    const now = new Date("2026-12-11");
+    const prior = [
+      { id: "i1", scoutId: "s1", orgId: "o1", identifiers: ["dana@x.co"], proposedAt: new Date("2026-10-01"), ownershipExpiresAt: new Date("2027-04-01"), status: "proposed" },
+      { id: "i0", scoutId: "s3", orgId: "o1", identifiers: ["dana@x.co"], proposedAt: new Date("2026-01-01"), ownershipExpiresAt: new Date("2026-07-01"), status: "proposed" },
+    ];
+    expect(resolveAttribution({ scoutId: "s2", orgId: "o1", identifiers: ["dana@x.co"] }, prior, now)).toMatchObject({ kind: "duplicate", priorId: "i1" });
+    expect(resolveAttribution({ scoutId: "s1", orgId: "o1", identifiers: ["dana@x.co"] }, prior, now)).toMatchObject({ kind: "own_reintroduction" });
+    expect(resolveAttribution({ scoutId: "s2", orgId: "o2", identifiers: ["dana@x.co"] }, prior, now)).toEqual({ kind: "clear" });
   });
-  it("rejects inverted salary ranges", () => {
-    const r = bountyDraftSchema.safeParse({
-      title: "Staff Engineer", sector: "ai", seniority: "staff", workMode: "remote",
-      summary: "Own the inference platform end to end.", description: "x".repeat(60),
-      mustHave: ["Rust"], bountyAmount: 20_000, salaryMin: 200_000, salaryMax: 150_000,
-    });
-    expect(r.success).toBe(false);
+
+  it("matches excluded accounts including subdomains", () => {
+    expect(isExcludedAccount("eu.acme.com", ["acme.com"])).toBe(true);
+    expect(isExcludedAccount("notacme.com", ["acme.com"])).toBe(false);
+    expect(isExcludedAccount(null, ["acme.com"])).toBe(false);
   });
 });

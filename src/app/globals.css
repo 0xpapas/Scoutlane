@@ -4,58 +4,63 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /*
- * Scoutline design tokens.
- * Graphite neutrals, a single jade accent for "money / positive outcome",
- * and semantic tones for pipeline states. Values are OKLCH for even contrast.
+ * Design tokens (brand colors are configurable here).
+ * Monochrome: black is the default canvas, white is the text and the primary
+ * action. Color is reserved for warnings and errors. Light mode is the inverse.
+ * `.dark` is the default theme (see ThemeScript); :root holds the light variant.
  */
 :root {
-  --bg: oklch(0.985 0.002 95);
+  --bg: oklch(1 0 0);
   --surface: oklch(1 0 0);
-  --surface-2: oklch(0.967 0.003 95);
-  --border: oklch(0.912 0.004 95);
-  --border-strong: oklch(0.85 0.005 95);
-  --fg: oklch(0.21 0.008 250);
-  --fg-muted: oklch(0.47 0.01 250);
-  --fg-subtle: oklch(0.6 0.008 250);
-  --accent: oklch(0.52 0.12 165);
-  --accent-fg: oklch(0.99 0 0);
-  --accent-soft: oklch(0.95 0.035 165);
-  --ring: oklch(0.52 0.12 165 / 0.45);
+  --surface-2: oklch(0.965 0 0);
+  --border: oklch(0.92 0 0);
+  --border-strong: oklch(0.85 0 0);
+  --fg: oklch(0.145 0 0);
+  --fg-muted: oklch(0.45 0 0);
+  --fg-subtle: oklch(0.6 0 0);
+  --accent: oklch(0.145 0 0);
+  --accent-fg: oklch(1 0 0);
+  --accent-soft: oklch(0.94 0 0);
+  --ring: oklch(0.145 0 0 / 0.35);
+  --grid-line: oklch(0 0 0 / 0.05);
 
-  --tone-info: oklch(0.52 0.13 250);
-  --tone-info-soft: oklch(0.95 0.03 250);
-  --tone-progress: oklch(0.5 0.14 290);
-  --tone-progress-soft: oklch(0.95 0.03 290);
-  --tone-warning: oklch(0.55 0.13 70);
-  --tone-warning-soft: oklch(0.96 0.045 85);
+  --tone-info: oklch(0.4 0 0);
+  --tone-info-soft: oklch(0.955 0 0);
+  --tone-progress: oklch(0.25 0 0);
+  --tone-progress-soft: oklch(0.93 0 0);
+  --tone-warning: oklch(0.52 0.11 70);
+  --tone-warning-soft: oklch(0.965 0.035 85);
   --tone-danger: oklch(0.54 0.18 25);
-  --tone-danger-soft: oklch(0.96 0.025 25);
-  --tone-success: var(--accent);
-  --tone-success-soft: var(--accent-soft);
+  --tone-danger-soft: oklch(0.965 0.02 25);
+  --tone-success: oklch(1 0 0);
+  --tone-success-soft: oklch(0.145 0 0);
 }
 
 .dark {
-  --bg: oklch(0.16 0.006 250);
-  --surface: oklch(0.195 0.007 250);
-  --surface-2: oklch(0.225 0.008 250);
-  --border: oklch(0.29 0.008 250);
-  --border-strong: oklch(0.36 0.01 250);
-  --fg: oklch(0.95 0.004 250);
-  --fg-muted: oklch(0.72 0.008 250);
-  --fg-subtle: oklch(0.58 0.008 250);
-  --accent: oklch(0.74 0.13 165);
-  --accent-fg: oklch(0.18 0.02 165);
-  --accent-soft: oklch(0.3 0.05 165);
-  --ring: oklch(0.74 0.13 165 / 0.5);
+  --bg: oklch(0 0 0);
+  --surface: oklch(0.145 0 0);
+  --surface-2: oklch(0.2 0 0);
+  --border: oklch(0.24 0 0);
+  --border-strong: oklch(0.32 0 0);
+  --fg: oklch(1 0 0);
+  --fg-muted: oklch(0.7 0 0);
+  --fg-subtle: oklch(0.52 0 0);
+  --accent: oklch(1 0 0);
+  --accent-fg: oklch(0 0 0);
+  --accent-soft: oklch(0.2 0 0);
+  --ring: oklch(1 0 0 / 0.45);
+  --grid-line: oklch(1 0 0 / 0.06);
 
-  --tone-info: oklch(0.75 0.11 250);
-  --tone-info-soft: oklch(0.3 0.05 250);
-  --tone-progress: oklch(0.76 0.11 290);
-  --tone-progress-soft: oklch(0.3 0.05 290);
-  --tone-warning: oklch(0.8 0.12 80);
-  --tone-warning-soft: oklch(0.32 0.05 80);
+  --tone-info: oklch(0.82 0 0);
+  --tone-info-soft: oklch(0.19 0 0);
+  --tone-progress: oklch(0.95 0 0);
+  --tone-progress-soft: oklch(0.26 0 0);
+  --tone-warning: oklch(0.83 0.1 85);
+  --tone-warning-soft: oklch(0.24 0.035 85);
   --tone-danger: oklch(0.72 0.15 25);
-  --tone-danger-soft: oklch(0.31 0.06 25);
+  --tone-danger-soft: oklch(0.24 0.05 25);
+  --tone-success: oklch(0 0 0);
+  --tone-success-soft: oklch(1 0 0);
 }
 
 @theme inline {
@@ -85,9 +90,9 @@
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
 
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
 }
 
 @layer base {
@@ -118,6 +123,22 @@
       animation: none !important;
     }
   }
+}
+
+/* Faint engineering grid for hero areas. */
+@utility bg-grid {
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+@utility eyebrow {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-subtle);
 }
 
 @utility tabular {

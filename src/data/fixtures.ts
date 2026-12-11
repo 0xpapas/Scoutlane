@@ -1,55 +1,47 @@
 /**
- * FICTIONAL development data. Every company, person and email here is invented.
- * Shapes mirror the database rows (camelCased) so the swap to Supabase queries
- * in src/server/queries.ts is mechanical.
+ * FICTIONAL development data. Every company, person, email and domain here is
+ * invented (all domains end in .example). Shapes mirror the database rows,
+ * camelCased, so the swap to Supabase in src/server/queries.ts is mechanical.
+ *
+ * Never import this file from a page: pages read through src/server/queries.ts.
  */
-import { computeSplit } from "@/lib/domain/money";
-import type { Sector, Seniority, WorkMode } from "@/lib/domain/sectors";
-import type { StatusEvent, SubmissionStatus } from "@/lib/domain/submission-status";
+import type { CampaignStatus } from "@/lib/domain/campaign";
+import type { CompanySize, Industry, Persona, Region, Relationship } from "@/lib/domain/industries";
+import {
+  canTransition, type Actor, type DealStage, type IntroductionStatus,
+} from "@/lib/domain/introduction-status";
+import { computeSplit, DEFAULT_FEE_SCHEDULE } from "@/lib/domain/money";
+import { brand } from "@/config/brand";
 
 export type VerificationStatus = "unverified" | "pending" | "verified" | "rejected" | "suspended";
-export type BountyStatus = "draft" | "pending_review" | "published" | "paused" | "closed" | "filled" | "rejected";
+export type OrgRole = "owner" | "admin" | "seller" | "viewer";
 
 export interface Organization {
   id: string;
   slug: string;
   name: string;
-  sector: Sector;
+  industry: Industry;
+  companySize: CompanySize;
   headquarters: string;
-  headcountBand: string;
   website: string;
   description: string;
+  productOverview: string;
   verification: VerificationStatus;
-  placementsCount: number;
-  medianDaysToHire: number;
+  createdAt: string;
 }
 
-export interface Bounty {
+export interface Member {
   id: string;
   orgId: string;
+  name: string;
+  email: string;
   title: string;
-  sector: Sector;
-  seniority: Seniority;
-  workMode: WorkMode;
-  locations: string[];
-  salaryMinCents: number;
-  salaryMaxCents: number;
-  summary: string;
-  description: string;
-  mustHave: string[];
-  niceToHave: string[];
-  skills: string[];
-  bountyCents: number;
-  platformFeeCents: number;
-  scoutRewardCents: number;
-  guaranteeDays: number;
-  ownershipWindowDays: number;
-  status: BountyStatus;
-  publishedAt: string;
-  closesAt: string;
-  submissionsCount: number;
-  interviewingCount: number;
+  role: OrgRole;
+  joinedAt: string;
+  pending?: boolean;
 }
+
+export interface Experience { company: string; title: string; start: number; end: number | null }
 
 export interface Scout {
   id: string;
@@ -58,344 +50,700 @@ export interface Scout {
   headline: string;
   location: string;
   bio: string;
-  specializations: Sector[];
-  skills: string[];
+  networkIndustries: Industry[];
+  networkPersonas: Persona[];
+  networkRegions: Region[];
+  expertise: string[];
+  experience: Experience[];
   verification: VerificationStatus;
   reputation: number;
-  submissions: number;
-  placements: number;
-  acceptanceRate: number; // 0..1 share of submissions accepted for screening
   joinedAt: string;
 }
 
-export interface Submission {
+export interface TargetAccount { name: string; domain: string }
+
+export interface Campaign {
   id: string;
-  bountyId: string;
+  orgId: string;
+  title: string;
+  summary: string;
+  productOverview: string;
+  campaignType: "icp" | "account_list";
+  targetIndustries: Industry[];
+  targetCompanySizes: CompanySize[];
+  targetRegions: Region[];
+  targetPersonas: Persona[];
+  targetTitles: string[];
+  targetAccounts: TargetAccount[];
+  qualificationCriteria: string[];
+  disqualificationCriteria: string[];
+  meetingBountyCents: number;
+  dealBonusCents: number | null;
+  platformFeeBps: number;
+  meetingFeeCents: number;
+  scoutMeetingRewardCents: number;
+  dealFeeCents: number | null;
+  scoutDealRewardCents: number | null;
+  maxIntroductions: number;
+  budgetCents: number;
+  ownershipWindowDays: number;
+  maxActivePerScout: number;
+  status: CampaignStatus;
+  reviewNote?: string;
+  publishedAt: string | null;
+  expiresAt: string;
+  createdAt: string;
+}
+
+export interface Prospect {
+  id: string;
   scoutId: string;
-  candidate: { name: string; title: string; company: string; location: string; years: number };
-  consent: "requested" | "granted" | "revoked";
-  status: SubmissionStatus;
-  submittedAt: string;
+  fullName: string;
+  email: string;
+  phone?: string;
+  linkedinUrl?: string;
+  title: string;
+  companyName: string;
+  companyDomain: string;
+  companySize: CompanySize;
+  industry: Industry;
+}
+
+export interface HistoryEvent {
+  at: string;
+  actor: Actor;
+  track: "status" | "deal";
+  from: string | null;
+  to: string;
+  note?: string;
+}
+
+export type ConsentState = "none" | "requested" | "granted" | "declined";
+
+export interface Introduction {
+  id: string;
+  campaignId: string;
+  orgId: string;
+  scoutId: string;
+  prospectId: string;
+  status: IntroductionStatus;
+  dealStage: DealStage;
+  consent: ConsentState;
+  prospectTitle: string;
+  prospectCompany: string;
+  prospectCompanyDomain: string;
+  prospectCompanySize: CompanySize;
+  prospectIndustry: Industry;
+  relationship: Relationship;
+  relationshipYears: number;
+  relationshipContext: string;
+  relevanceNote: string;
+  hasConflict: boolean;
+  conflictDetails?: string;
   ownershipExpiresAt: string;
   duplicateOf?: string;
-  history: StatusEvent[];
+  exclusionMatch: boolean;
+  rejectionReason?: string;
+  meetingAt?: string;
+  proposedAt: string;
+  updatedAt: string;
+  history: HistoryEvent[];
 }
 
 export interface LedgerLine {
   id: string;
-  submissionId: string;
-  account: "employer_payable" | "scout_payable" | "platform_revenue";
+  introductionId: string;
+  orgId: string;
+  scoutId: string | null;
+  kind: "meeting" | "deal_bonus";
+  account: "company_payable" | "scout_payable" | "platform_revenue";
   amountCents: number;
   status: "pending" | "approved" | "paid" | "void";
-  createdAt: string;
   memo: string;
+  createdAt: string;
 }
 
-export const NOW = "2026-12-11T12:00:00Z";
-const d = (daysAgo: number) => new Date(Date.parse(NOW) - daysAgo * 86_400_000).toISOString();
-const ahead = (days: number) => new Date(Date.parse(NOW) + days * 86_400_000).toISOString();
+export interface Exclusion { orgId: string; domain: string; kind: "customer" | "open_opportunity" | "do_not_contact"; note?: string }
 
+export interface Dispute {
+  id: string;
+  introductionId?: string;
+  raisedBy: string;
+  kind: "attribution" | "duplicate" | "qualification" | "no_show" | "payment" | "conduct" | "fraud" | "other";
+  status: "open" | "under_review" | "resolved" | "dismissed";
+  description: string;
+  createdAt: string;
+}
+
+export interface RiskFlag {
+  id: string;
+  entity: "introduction" | "scout" | "organization" | "campaign";
+  entityId: string;
+  reason: string;
+  severity: "low" | "medium" | "high";
+  status: "open" | "reviewed" | "dismissed";
+  createdAt: string;
+}
+
+export interface AuditEntry { id: string; at: string; actor: string; action: string; entity: string; detail?: string }
+
+export interface Notification {
+  id: string;
+  audience: "scout" | "company";
+  at: string;
+  title: string;
+  body: string;
+  href: string;
+  read: boolean;
+}
+
+// -----------------------------------------------------------------------------
+// Clock and demo identities
+// -----------------------------------------------------------------------------
+export const NOW = "2026-12-11T15:00:00Z";
+export const daysAgo = (n: number) => new Date(Date.parse(NOW) - n * 86_400_000).toISOString();
+export const daysAhead = (n: number) => new Date(Date.parse(NOW) + n * 86_400_000).toISOString();
+
+/** Until sign-in exists, each dashboard acts as one fictional person. */
+export const DEMO = {
+  scoutId: "s-mara",
+  orgId: "org-cadence",
+  companyUserName: "Jordan Ellis",
+  adminName: `${brand.name} Ops`,
+} as const;
+
+// -----------------------------------------------------------------------------
+// Companies
+// -----------------------------------------------------------------------------
 export const organizations: Organization[] = [
   {
-    id: "org-halcyon", slug: "halcyon-ai", name: "Halcyon AI", sector: "ai", headquarters: "San Francisco, CA",
-    headcountBand: "51–200", website: "https://halcyon.example", verification: "verified",
-    placementsCount: 7, medianDaysToHire: 34,
-    description: "Halcyon builds evaluation and monitoring infrastructure for production language-model systems. Series B, research-led team of 120.",
+    id: "org-cadence", slug: "cadence-voice", name: "Cadence Voice", industry: "software", companySize: "201-500",
+    headquarters: "Boston, MA", website: "https://cadencevoice.example", verification: "verified", createdAt: daysAgo(120),
+    description: "Cadence Voice builds AI voice agents that resolve routine customer calls end to end for regulated, high-volume contact centers.",
+    productOverview: "Cadence answers and resolves tier-1 calls (billing questions, claim status, address changes) in natural voice, hands off to humans with full context, and is deployed on-premise or in a private cloud for insurers, health plans and banks. Typical customers automate 35–55% of inbound volume within two quarters.",
   },
   {
-    id: "org-ledgerworks", slug: "ledgerworks", name: "Ledgerworks", sector: "fintech", headquarters: "New York, NY",
-    headcountBand: "201–500", website: "https://ledgerworks.example", verification: "verified",
-    placementsCount: 12, medianDaysToHire: 41,
-    description: "Real-time treasury and settlement APIs for mid-market banks. Processes $4B monthly across 30 partner institutions.",
+    id: "org-ledgerline", slug: "ledgerline", name: "Ledgerline", industry: "financial_services", companySize: "51-200",
+    headquarters: "New York, NY", website: "https://ledgerline.example", verification: "verified", createdAt: daysAgo(95),
+    description: "Treasury automation for mid-market finance teams: cash positioning, forecasting and bank connectivity in one workspace.",
+    productOverview: "Ledgerline connects to a company's banks and ERP, builds a daily cash position automatically and produces 13-week forecasts finance leaders actually trust. Replaces spreadsheets for teams with 5–40 bank accounts.",
   },
   {
-    id: "org-parapet", slug: "parapet-security", name: "Parapet Security", sector: "security", headquarters: "Austin, TX",
-    headcountBand: "51–200", website: "https://parapet.example", verification: "verified",
-    placementsCount: 4, medianDaysToHire: 29,
-    description: "Cloud detection and response for Kubernetes-heavy engineering organizations.",
+    id: "org-sentinel", slug: "sentinel-ridge", name: "Sentinel Ridge", industry: "software", companySize: "201-500",
+    headquarters: "Austin, TX", website: "https://sentinelridge.example", verification: "verified", createdAt: daysAgo(80),
+    description: "Medical-device and clinical-network security monitoring for hospital systems.",
+    productOverview: "Sentinel Ridge passively discovers every connected medical device on a hospital network, maps it to known vulnerabilities and flags risky behaviour without touching patient care. Built for CISOs and biomedical engineering teams.",
   },
   {
-    id: "org-kestrel", slug: "kestrel-protocol", name: "Kestrel Protocol", sector: "web3", headquarters: "Remote (Lisbon)",
-    headcountBand: "11–50", website: "https://kestrel.example", verification: "verified",
-    placementsCount: 3, medianDaysToHire: 26,
-    description: "Zero-knowledge proving infrastructure for rollups. Fully remote, async-first team across 14 countries.",
+    id: "org-freightwise", slug: "freightwise", name: "Freightwise", industry: "logistics", companySize: "51-200",
+    headquarters: "Columbus, OH", website: "https://freightwise.example", verification: "verified", createdAt: daysAgo(60),
+    description: "Freight-spend intelligence for shippers moving more than $20M a year in freight.",
+    productOverview: "Freightwise audits every freight invoice, benchmarks lanes against market rates and recommends carrier mix changes. Customers typically recover 3–6% of annual freight spend.",
   },
   {
-    id: "org-tessellate", slug: "tessellate", name: "Tessellate", sector: "devinfra", headquarters: "Seattle, WA",
-    headcountBand: "51–200", website: "https://tessellate.example", verification: "verified",
-    placementsCount: 5, medianDaysToHire: 38,
-    description: "Build caching and remote execution for monorepos with thousands of engineers.",
+    id: "org-atlas", slug: "atlas-field", name: "Atlas Field Systems", industry: "software", companySize: "501-1000",
+    headquarters: "Denver, CO", website: "https://atlasfield.example", verification: "verified", createdAt: daysAgo(150),
+    description: "Field-service scheduling and crew management for utilities and network operators.",
+    productOverview: "Atlas plans and dispatches field crews across outage, maintenance and install work, optimising routes and compliance in one system. Used by regional utilities and fibre network operators.",
   },
   {
-    id: "org-meridian", slug: "meridian-systems", name: "Meridian Systems", sector: "enterprise", headquarters: "Chicago, IL",
-    headcountBand: "501–1000", website: "https://meridian.example", verification: "pending",
-    placementsCount: 0, medianDaysToHire: 0,
-    description: "Procurement and contract-lifecycle software for regulated industries.",
+    id: "org-meridian", slug: "meridian-procure", name: "Meridian Procure", industry: "software", companySize: "51-200",
+    headquarters: "Chicago, IL", website: "https://meridianprocure.example", verification: "pending", createdAt: daysAgo(4),
+    description: "Procurement intake and approvals for regulated industries.",
+    productOverview: "One front door for every purchase request, with policy checks and audit trails built in.",
   },
 ];
 
-type BountySeed = Omit<Bounty, "platformFeeCents" | "scoutRewardCents" | "bountyCents" | "ownershipWindowDays" | "status" | "publishedAt" | "closesAt"> & {
-  bounty: number; status?: BountyStatus; published: number; closesIn: number;
-};
-
-const seeds: BountySeed[] = [
-  {
-    id: "b-1042", orgId: "org-ledgerworks", title: "Senior Software Engineer, Settlement Core", sector: "fintech", seniority: "senior",
-    workMode: "hybrid", locations: ["New York, NY"], salaryMinCents: 19_000_000, salaryMaxCents: 23_500_000, bounty: 20_000,
-    summary: "Own the double-entry settlement engine that moves money between partner banks in real time.",
-    description: "You will join a team of six engineers responsible for the settlement core: idempotent payment orchestration, ledger invariants, and reconciliation with partner banks. Expect to lead design reviews, own on-call for a tier-0 service, and mentor two mid-level engineers.",
-    mustHave: ["6+ years building backend systems in production", "Experience with double-entry ledgers or payment rails", "Strong Postgres fundamentals"],
-    niceToHave: ["Go or Kotlin", "ISO 20022 / FedNow exposure"], skills: ["Go", "Postgres", "Kafka", "Payments"],
-    guaranteeDays: 90, published: 6, closesIn: 54, submissionsCount: 9, interviewingCount: 3,
-  },
-  {
-    id: "b-1043", orgId: "org-halcyon", title: "Staff ML Engineer, Evaluation Platform", sector: "ai", seniority: "staff",
-    workMode: "remote", locations: ["US", "Canada"], salaryMinCents: 26_000_000, salaryMaxCents: 32_000_000, bounty: 35_000,
-    summary: "Design the evaluation harness that 400+ customer teams use to measure model regressions before release.",
-    description: "Lead the technical direction of our evaluation platform: distributed eval execution, statistical significance for model comparisons, and the data model behind regression tracking.",
-    mustHave: ["Shipped ML infrastructure used by other teams", "Python and one systems language", "Comfort with experimental statistics"],
-    niceToHave: ["LLM evaluation methods", "Ray or similar distributed compute"], skills: ["Python", "Rust", "Ray", "LLM evals"],
-    guaranteeDays: 90, published: 3, closesIn: 60, submissionsCount: 14, interviewingCount: 2,
-  },
-  {
-    id: "b-1044", orgId: "org-parapet", title: "Detection Engineer", sector: "security", seniority: "senior",
-    workMode: "remote", locations: ["US"], salaryMinCents: 17_000_000, salaryMaxCents: 21_000_000, bounty: 18_000,
-    summary: "Write and tune detections for container runtime threats across 2,000+ customer clusters.",
-    description: "Build detection content and the pipeline that tests it: replaying attack telemetry, measuring false-positive rates, and shipping rules safely to production.",
-    mustHave: ["Hands-on detection engineering or threat hunting", "Linux internals and container runtime knowledge"],
-    niceToHave: ["eBPF", "Sigma rules", "Incident response background"], skills: ["eBPF", "Kubernetes", "Sigma", "Python"],
-    guaranteeDays: 90, published: 11, closesIn: 40, submissionsCount: 6, interviewingCount: 1,
-  },
-  {
-    id: "b-1045", orgId: "org-kestrel", title: "Protocol Engineer, ZK Prover", sector: "web3", seniority: "senior",
-    workMode: "remote", locations: ["Anywhere (UTC−5 to UTC+3)"], salaryMinCents: 18_000_000, salaryMaxCents: 24_000_000, bounty: 30_000,
-    summary: "Optimize a production zk-SNARK prover; cut proving time and cost for rollup operators.",
-    description: "Work on GPU acceleration of polynomial commitments, memory layout of witness generation, and correctness tooling for circuits.",
-    mustHave: ["Rust in performance-critical contexts", "Understanding of elliptic-curve cryptography"],
-    niceToHave: ["CUDA", "Published ZK research"], skills: ["Rust", "CUDA", "ZK proofs", "Cryptography"],
-    guaranteeDays: 120, published: 2, closesIn: 75, submissionsCount: 4, interviewingCount: 0,
-  },
-  {
-    id: "b-1046", orgId: "org-tessellate", title: "Senior Engineer, Remote Execution", sector: "devinfra", seniority: "senior",
-    workMode: "hybrid", locations: ["Seattle, WA", "Remote (US)"], salaryMinCents: 18_500_000, salaryMaxCents: 22_500_000, bounty: 22_000,
-    summary: "Scale the scheduler that runs 40M build actions a day across customer fleets.",
-    description: "Own scheduling, caching, and worker autoscaling for our remote execution service. Close collaboration with customers' build teams.",
-    mustHave: ["Distributed systems at scale", "Go, Rust, or C++"], niceToHave: ["Bazel or Buck internals", "gRPC"],
-    skills: ["Go", "Bazel", "gRPC", "Kubernetes"],
-    guaranteeDays: 90, published: 15, closesIn: 30, submissionsCount: 11, interviewingCount: 4,
-  },
-  {
-    id: "b-1047", orgId: "org-halcyon", title: "Founding Product Designer", sector: "ai", seniority: "senior",
-    workMode: "onsite", locations: ["San Francisco, CA"], salaryMinCents: 17_500_000, salaryMaxCents: 21_000_000, bounty: 15_000,
-    summary: "First design hire. Shape how ML engineers inspect, compare and debug model behaviour.",
-    description: "Partner with founders and research leads to define the product surface for evaluation and monitoring. Strong systems thinking for data-dense UIs required.",
-    mustHave: ["Portfolio of data-dense B2B tools", "Prototyping in code or high-fidelity tools"], niceToHave: ["ML or developer-tools background"],
-    skills: ["Product design", "Prototyping", "Data visualization"],
-    guaranteeDays: 90, published: 20, closesIn: 25, submissionsCount: 17, interviewingCount: 2,
-  },
-  {
-    id: "b-1048", orgId: "org-ledgerworks", title: "Engineering Manager, Risk Platform", sector: "fintech", seniority: "staff",
-    workMode: "hybrid", locations: ["New York, NY"], salaryMinCents: 24_000_000, salaryMaxCents: 28_000_000, bounty: 32_000,
-    summary: "Lead 8 engineers building real-time fraud and credit-risk decisioning.",
-    description: "Hire, grow and lead the risk platform team. Partner with compliance and data science on model deployment and auditability.",
-    mustHave: ["3+ years managing backend engineering teams", "Fintech or regulated-industry experience"], niceToHave: ["Feature stores", "Model governance"],
-    skills: ["Leadership", "Risk", "Streaming systems"],
-    guaranteeDays: 120, published: 9, closesIn: 45, submissionsCount: 5, interviewingCount: 2,
-  },
-  {
-    id: "b-1049", orgId: "org-parapet", title: "Staff Security Engineer, Cloud Posture", sector: "security", seniority: "staff",
-    workMode: "remote", locations: ["US", "UK"], salaryMinCents: 22_000_000, salaryMaxCents: 26_500_000, bounty: 28_000,
-    summary: "Set technical direction for posture management across AWS, GCP and Azure.",
-    description: "Architect the graph model of cloud resources and identities, and the policy engine evaluating it continuously.",
-    mustHave: ["Deep AWS IAM knowledge", "Built security products, not just used them"], niceToHave: ["Graph databases", "OPA / Rego"],
-    skills: ["AWS", "IAM", "Go", "Graph models"],
-    guaranteeDays: 90, published: 1, closesIn: 89, submissionsCount: 1, interviewingCount: 0,
-  },
-  {
-    id: "b-1050", orgId: "org-tessellate", title: "Developer Advocate, Build Performance", sector: "devinfra", seniority: "mid",
-    workMode: "remote", locations: ["US", "EU"], salaryMinCents: 14_000_000, salaryMaxCents: 17_000_000, bounty: 12_000,
-    summary: "Teach large engineering orgs how to make builds fast, through talks, docs and hands-on migrations.",
-    description: "Write technical content, run migration workshops with customers and feed field insights back to product.",
-    mustHave: ["Shipped software professionally", "Public technical writing or talks"], niceToHave: ["Bazel", "Monorepo migrations"],
-    skills: ["Technical writing", "Bazel", "Public speaking"],
-    guaranteeDays: 60, published: 27, closesIn: 12, submissionsCount: 8, interviewingCount: 1,
-  },
-  {
-    id: "b-1051", orgId: "org-kestrel", title: "Smart Contract Security Engineer", sector: "web3", seniority: "senior",
-    workMode: "remote", locations: ["Anywhere"], salaryMinCents: 17_000_000, salaryMaxCents: 23_000_000, bounty: 25_000,
-    summary: "Review and harden bridge and settlement contracts before mainnet upgrades.",
-    description: "Perform internal audits, build invariant tests and fuzzing harnesses, and coordinate with external auditors.",
-    mustHave: ["Solidity auditing experience", "Foundry fuzz / invariant testing"], niceToHave: ["Public audit reports", "Formal verification"],
-    skills: ["Solidity", "Foundry", "Security review"],
-    guaranteeDays: 90, published: 5, closesIn: 50, submissionsCount: 3, interviewingCount: 1,
-  },
-  {
-    id: "b-1052", orgId: "org-meridian", title: "Principal Engineer, Platform Modernization", sector: "enterprise", seniority: "principal",
-    workMode: "hybrid", locations: ["Chicago, IL"], salaryMinCents: 25_000_000, salaryMaxCents: 30_000_000, bounty: 40_000,
-    status: "pending_review", summary: "Lead the move from a monolith to a modular platform for 300 enterprise customers.",
-    description: "Own the architecture roadmap, migration strategy and engineering standards across four product teams.",
-    mustHave: ["Led a large-scale platform migration", "Java or .NET at enterprise scale"], niceToHave: ["Multi-tenant SaaS"],
-    skills: ["Java", "Architecture", "Migration"],
-    guaranteeDays: 120, published: 0, closesIn: 90, submissionsCount: 0, interviewingCount: 0,
-  },
+export const members: Member[] = [
+  { id: "m-1", orgId: "org-cadence", name: "Jordan Ellis", email: "jordan@cadencevoice.example", title: "Head of Partnerships", role: "owner", joinedAt: daysAgo(120) },
+  { id: "m-2", orgId: "org-cadence", name: "Riya Shah", email: "riya@cadencevoice.example", title: "Enterprise Account Executive", role: "seller", joinedAt: daysAgo(90) },
+  { id: "m-3", orgId: "org-cadence", name: "Marcus Lind", email: "marcus@cadencevoice.example", title: "VP Sales", role: "admin", joinedAt: daysAgo(110) },
+  { id: "m-4", orgId: "org-cadence", name: "Theo Park", email: "theo@cadencevoice.example", title: "Revenue Operations", role: "viewer", joinedAt: daysAgo(14) },
+  { id: "m-5", orgId: "org-cadence", name: "", email: "nadia@cadencevoice.example", title: "", role: "seller", joinedAt: daysAgo(2), pending: true },
 ];
 
-export const bounties: Bounty[] = seeds.map(({ bounty, published, closesIn, status, ...rest }) => {
-  const split = computeSplit(bounty * 100);
-  return {
-    ...rest,
-    bountyCents: split.bountyCents,
-    platformFeeCents: split.platformFeeCents,
-    scoutRewardCents: split.scoutRewardCents,
-    ownershipWindowDays: 180,
-    status: status ?? "published",
-    publishedAt: d(published),
-    closesAt: ahead(closesIn),
-  };
-});
+export const exclusions: Exclusion[] = [
+  { orgId: "org-cadence", domain: "summitlife.example", kind: "customer", note: "Customer since 2025" },
+  { orgId: "org-cadence", domain: "harborviewbank.example", kind: "open_opportunity", note: "Stage 3 opportunity, owner Riya" },
+  { orgId: "org-cadence", domain: "keystone-health.example", kind: "customer" },
+  { orgId: "org-cadence", domain: "northgate-mutual.example", kind: "do_not_contact", note: "Legal request" },
+];
 
+// -----------------------------------------------------------------------------
+// Scouts
+// -----------------------------------------------------------------------------
 export const scouts: Scout[] = [
   {
-    id: "u-scout-1", handle: "mara_okafor", name: "Mara Okafor", headline: "Former payments engineer · fintech & infra network",
-    location: "Brooklyn, NY", verification: "verified", reputation: 842, submissions: 38, placements: 6, acceptanceRate: 0.61, joinedAt: d(410),
-    specializations: ["fintech", "devinfra"], skills: ["Backend", "Payments", "Platform"],
-    bio: "Eight years as a backend engineer at two payments companies before moving into independent technical recruiting. I only submit people I've worked with or vetted in a technical conversation.",
+    id: "s-mara", handle: "mara_okafor", name: "Mara Okafor", verification: "verified", reputation: 412, joinedAt: daysAgo(110),
+    headline: "Former VP Customer Operations, insurance and health plans",
+    location: "Hartford, CT",
+    bio: "Twenty years running large contact centers for carriers and health plans. Now an independent advisor on service operations. I only introduce people I've worked with and who have a live problem the company can solve.",
+    networkIndustries: ["insurance", "healthcare", "financial_services"], networkPersonas: ["c_suite", "vp", "director"],
+    networkRegions: ["north_america"], expertise: ["Contact center operations", "Claims", "Workforce management", "CX transformation"],
+    experience: [
+      { company: "Independent advisor", title: "Service operations advisor", start: 2023, end: null },
+      { company: "Granite Shield Insurance", title: "VP Customer Operations", start: 2015, end: 2023 },
+      { company: "Lakeview Health Plan", title: "Director, Member Services", start: 2009, end: 2015 },
+    ],
   },
   {
-    id: "u-scout-2", handle: "teo_lindqvist", name: "Teo Lindqvist", headline: "ML researcher network · Nordics & Bay Area",
-    location: "Stockholm, SE", verification: "verified", reputation: 615, submissions: 22, placements: 3, acceptanceRate: 0.55, joinedAt: d(260),
-    specializations: ["ai"], skills: ["ML research", "Evaluation", "Infrastructure"],
-    bio: "PhD dropout turned ML infra lead. I know who actually built the eval systems you read about.",
+    id: "s-daniel", handle: "daniel_reyes", name: "Daniel Reyes", verification: "verified", reputation: 286, joinedAt: daysAgo(70),
+    headline: "Fractional CFO for manufacturing and software companies",
+    location: "Charlotte, NC",
+    bio: "I run finance for three companies part-time and spent a decade in corporate treasury. My network is CFOs and controllers at $50M–$500M companies.",
+    networkIndustries: ["manufacturing", "software", "financial_services"], networkPersonas: ["c_suite", "director"],
+    networkRegions: ["north_america"], expertise: ["Treasury", "FP&A", "Fundraising"],
+    experience: [
+      { company: "Reyes Advisory", title: "Fractional CFO", start: 2020, end: null },
+      { company: "Ostrander Manufacturing", title: "Treasurer", start: 2012, end: 2020 },
+    ],
   },
   {
-    id: "u-scout-3", handle: "priya_raman", name: "Priya Raman", headline: "Security leader · detection & cloud security",
-    location: "Austin, TX", verification: "verified", reputation: 530, submissions: 17, placements: 3, acceptanceRate: 0.65, joinedAt: d(300),
-    specializations: ["security"], skills: ["Detection", "Cloud security", "IR"],
-    bio: "Ran a detection team for six years. I refer people from the incident-response and detection community.",
+    id: "s-priya", handle: "priya_raman", name: "Priya Raman", verification: "verified", reputation: 355, joinedAt: daysAgo(85),
+    headline: "Former hospital-system CISO; security advisor",
+    location: "Minneapolis, MN",
+    bio: "Fifteen years in healthcare security, the last six as CISO of a 12-hospital system. I advise security leaders and sit on two advisory boards.",
+    networkIndustries: ["healthcare", "insurance", "financial_services"], networkPersonas: ["c_suite", "vp", "director"],
+    networkRegions: ["north_america"], expertise: ["Healthcare security", "Medical devices", "Risk & compliance"],
+    experience: [
+      { company: "Independent", title: "Security advisor", start: 2024, end: null },
+      { company: "North Prairie Health", title: "Chief Information Security Officer", start: 2018, end: 2024 },
+    ],
   },
   {
-    id: "u-scout-4", handle: "jules_carvalho", name: "Jules Carvalho", headline: "Independent recruiter · ZK and protocol engineering",
-    location: "Lisbon, PT", verification: "verified", reputation: 410, submissions: 25, placements: 2, acceptanceRate: 0.4, joinedAt: d(190),
-    specializations: ["web3", "security"], skills: ["Protocol", "Cryptography", "Smart contracts"],
-    bio: "Four years recruiting exclusively for protocol teams.",
+    id: "s-tomasz", handle: "tomasz_w", name: "Tomasz Wierzbicki", verification: "verified", reputation: 198, joinedAt: daysAgo(50),
+    headline: "Supply-chain consultant, retail and consumer goods",
+    location: "Chicago, IL",
+    bio: "I help shippers redesign their transport networks. I know the logistics leaders at most large Midwest retailers and manufacturers.",
+    networkIndustries: ["logistics", "retail", "manufacturing"], networkPersonas: ["vp", "director"],
+    networkRegions: ["north_america", "europe"], expertise: ["Transportation", "Procurement", "Network design"],
+    experience: [{ company: "Wierzbicki & Partners", title: "Principal", start: 2017, end: null }],
   },
   {
-    id: "u-scout-5", handle: "dana_whitfield", name: "Dana Whitfield", headline: "Engineering manager · enterprise SaaS",
-    location: "Denver, CO", verification: "pending", reputation: 0, submissions: 0, placements: 0, acceptanceRate: 0, joinedAt: d(4),
-    specializations: ["enterprise", "devinfra"], skills: ["Java", "Platform"],
-    bio: "Applying to scout for platform and enterprise engineering roles.",
+    id: "s-hannah", handle: "hannah_cole", name: "Hannah Cole", verification: "verified", reputation: 240, joinedAt: daysAgo(64),
+    headline: "Former sales director, telecom and media",
+    location: "Atlanta, GA",
+    bio: "Fourteen years selling into carriers and cable operators. I know the customer care and operations leaders across most US telcos.",
+    networkIndustries: ["telecommunications", "media"], networkPersonas: ["vp", "director"],
+    networkRegions: ["north_america"], expertise: ["Telecom", "Customer care", "Enterprise sales"],
+    experience: [{ company: "Brightline Networks", title: "Sales Director, Carrier Accounts", start: 2012, end: 2025 }],
+  },
+  {
+    id: "s-kenji", handle: "kenji_mori", name: "Kenji Mori", verification: "pending", reputation: 0, joinedAt: daysAgo(3),
+    headline: "Utilities operations executive (retired)", location: "Portland, OR",
+    bio: "Thirty years in utility operations.", networkIndustries: ["energy"], networkPersonas: ["c_suite", "vp"],
+    networkRegions: ["north_america"], expertise: ["Grid operations"], experience: [{ company: "Cascade Power & Light", title: "SVP Operations", start: 2001, end: 2025 }],
+  },
+  {
+    id: "s-ana", handle: "ana_ortega", name: "Ana Lucía Ortega", verification: "pending", reputation: 0, joinedAt: daysAgo(1),
+    headline: "Banking technology consultant", location: "Miami, FL",
+    bio: "Core banking and payments consultant.", networkIndustries: ["financial_services"], networkPersonas: ["vp", "director"],
+    networkRegions: ["north_america", "latam"], expertise: ["Core banking"], experience: [{ company: "Ortega Consulting", title: "Founder", start: 2019, end: null }],
   },
 ];
 
-const hist = (pairs: [SubmissionStatus, number, string?][]): StatusEvent[] =>
-  pairs.map(([to, ago, note], i) => ({ from: i === 0 ? null : pairs[i - 1][0], to, at: d(ago), note }));
+// -----------------------------------------------------------------------------
+// Campaigns
+// -----------------------------------------------------------------------------
+export type CampaignSeed = Omit<Campaign,
+  "platformFeeBps" | "meetingFeeCents" | "scoutMeetingRewardCents" | "dealFeeCents" | "scoutDealRewardCents" |
+  "meetingBountyCents" | "dealBonusCents" | "budgetCents" | "ownershipWindowDays" | "maxActivePerScout" | "targetAccounts" |
+  "disqualificationCriteria" | "targetPersonas"
+> & {
+  meeting: number; bonus?: number; budget: number; targetAccounts?: TargetAccount[];
+  disqualificationCriteria?: string[]; targetPersonas?: Persona[];
+};
 
-export const submissions: Submission[] = [
+/** Applies the platform fee to a campaign, as `prepare_new_campaign()` does in SQL. Amounts in dollars. */
+export function priceCampaign(seed: CampaignSeed): Campaign {
+  const { meeting, bonus, budget, ...rest } = seed;
+  const m = computeSplit(meeting * 100, DEFAULT_FEE_SCHEDULE);
+  const d = bonus ? computeSplit(bonus * 100, DEFAULT_FEE_SCHEDULE) : null;
+  return {
+    targetAccounts: [], disqualificationCriteria: [], targetPersonas: [],
+    ...rest,
+    meetingBountyCents: m.grossCents,
+    dealBonusCents: d?.grossCents ?? null,
+    platformFeeBps: DEFAULT_FEE_SCHEDULE.platformFeeBps,
+    meetingFeeCents: m.platformFeeCents,
+    scoutMeetingRewardCents: m.scoutRewardCents,
+    dealFeeCents: d?.platformFeeCents ?? null,
+    scoutDealRewardCents: d?.scoutRewardCents ?? null,
+    budgetCents: budget * 100,
+    ownershipWindowDays: 180,
+    maxActivePerScout: 5,
+  };
+}
+
+const cadenceProduct = organizations[0].productOverview;
+
+export const campaigns: Campaign[] = [
+  priceCampaign({
+    id: "c-201", orgId: "org-cadence", status: "active", campaignType: "icp", createdAt: daysAgo(48), publishedAt: daysAgo(45), expiresAt: daysAhead(75),
+    title: "Contact-center leaders at large insurers and health plans",
+    summary: "Meet operations and CX leaders who own inbound call volume at insurers, health plans, banks and telcos with 500+ employees.",
+    productOverview: cadenceProduct,
+    targetIndustries: ["insurance", "healthcare", "financial_services", "telecommunications"],
+    targetCompanySizes: ["501-1000", "1001-5000", "5001+"], targetRegions: ["north_america"], targetPersonas: ["c_suite", "vp", "director"],
+    targetTitles: ["Chief Operating Officer", "VP of Customer Experience", "Head of Contact Center Operations", "Chief Technology Officer"],
+    qualificationCriteria: [
+      "Owns or directly influences contact-center technology decisions",
+      "Organisation handles at least 500,000 inbound calls a year",
+      "Open to a 30-minute discovery call in the next 60 days",
+    ],
+    disqualificationCriteria: ["Current Cadence customers or open opportunities", "Outsourced contact centers (BPOs)", "Companies under 500 employees"],
+    meeting: 750, bonus: 5_000, budget: 30_000, maxIntroductions: 40,
+  }),
+  priceCampaign({
+    id: "c-202", orgId: "org-cadence", status: "active", campaignType: "account_list", createdAt: daysAgo(30), publishedAt: daysAgo(28), expiresAt: daysAhead(60),
+    title: "Customer care executives at six named telecom operators",
+    summary: "Targeted campaign: we want conversations with the care and digital leaders at these six carriers.",
+    productOverview: cadenceProduct,
+    targetIndustries: ["telecommunications"], targetCompanySizes: ["1001-5000", "5001+"], targetRegions: ["north_america"], targetPersonas: ["vp", "director"],
+    targetTitles: ["SVP Customer Care", "VP Digital Care", "Director of Care Operations"],
+    targetAccounts: [
+      { name: "Brightwave Mobile", domain: "brightwave.example" },
+      { name: "Corvid Telecom", domain: "corvidtel.example" },
+      { name: "Plainsnet Communications", domain: "plainsnet.example" },
+      { name: "Tidewater Cable", domain: "tidewatercable.example" },
+      { name: "Lumen Ridge Wireless", domain: "lumenridge.example" },
+      { name: "Northstar Fiber", domain: "northstarfiber.example" },
+    ],
+    qualificationCriteria: ["Leads customer care or digital care for consumer or business lines", "Works at one of the listed operators"],
+    meeting: 900, bonus: 3_000, budget: 9_000, maxIntroductions: 10,
+  }),
+  priceCampaign({
+    id: "c-203", orgId: "org-ledgerline", status: "active", campaignType: "icp", createdAt: daysAgo(40), publishedAt: daysAgo(38), expiresAt: daysAhead(50),
+    title: "CFOs and treasurers at mid-market manufacturers and software companies",
+    summary: "Finance leaders still running cash positioning in spreadsheets across five or more bank accounts.",
+    productOverview: organizations[1].productOverview,
+    targetIndustries: ["manufacturing", "software", "retail"], targetCompanySizes: ["201-500", "501-1000", "1001-5000"], targetRegions: ["north_america"], targetPersonas: ["c_suite", "director"],
+    targetTitles: ["Chief Financial Officer", "Treasurer", "VP Finance", "Corporate Controller"],
+    qualificationCriteria: ["Five or more operating bank accounts", "Cash forecasting done manually today", "Annual revenue $50M–$1B"],
+    disqualificationCriteria: ["Banks and credit unions", "Companies already using a treasury management system"],
+    meeting: 1_000, bonus: 7_500, budget: 20_000, maxIntroductions: 20,
+  }),
+  priceCampaign({
+    id: "c-204", orgId: "org-sentinel", status: "active", campaignType: "icp", createdAt: daysAgo(35), publishedAt: daysAgo(33), expiresAt: daysAhead(40),
+    title: "Security leaders at hospital systems with 3+ hospitals",
+    summary: "CISOs and directors of clinical engineering responsible for connected medical devices.",
+    productOverview: organizations[2].productOverview,
+    targetIndustries: ["healthcare"], targetCompanySizes: ["1001-5000", "5001+"], targetRegions: ["north_america"], targetPersonas: ["c_suite", "director"],
+    targetTitles: ["Chief Information Security Officer", "Director of Clinical Engineering", "VP Information Security"],
+    qualificationCriteria: ["Health system with three or more hospitals", "Responsible for medical-device or IoT security"],
+    meeting: 1_200, bonus: 10_000, budget: 24_000, maxIntroductions: 20,
+  }),
+  priceCampaign({
+    id: "c-205", orgId: "org-freightwise", status: "active", campaignType: "account_list", createdAt: daysAgo(22), publishedAt: daysAgo(20), expiresAt: daysAhead(70),
+    title: "Transportation leaders at eight Midwest shippers",
+    summary: "Heads of transportation and logistics at named retailers and manufacturers with heavy truckload spend.",
+    productOverview: organizations[3].productOverview,
+    targetIndustries: ["retail", "manufacturing"], targetCompanySizes: ["1001-5000", "5001+"], targetRegions: ["north_america"], targetPersonas: ["vp", "director"],
+    targetTitles: ["VP Transportation", "Director of Logistics", "Head of Freight Procurement"],
+    targetAccounts: [
+      { name: "Prairie Home Goods", domain: "prairiehome.example" },
+      { name: "Kessler Foods", domain: "kesslerfoods.example" },
+      { name: "Ironvale Tools", domain: "ironvale.example" },
+      { name: "Bluebird Outdoor", domain: "bluebirdoutdoor.example" },
+      { name: "Marrow & Co. Furniture", domain: "marrowco.example" },
+      { name: "Hartwell Paper", domain: "hartwellpaper.example" },
+      { name: "Oakline Beverage", domain: "oakline.example" },
+      { name: "Sable Appliances", domain: "sableappliances.example" },
+    ],
+    qualificationCriteria: ["Owns carrier selection or freight budget", "Annual freight spend above $20M"],
+    meeting: 600, budget: 6_000, maxIntroductions: 10,
+  }),
+  priceCampaign({
+    id: "c-206", orgId: "org-atlas", status: "active", campaignType: "icp", createdAt: daysAgo(18), publishedAt: daysAgo(16), expiresAt: daysAhead(90),
+    title: "Operations executives at regional utilities and fibre operators",
+    summary: "Leaders who run field crews for outage response, maintenance or installs.",
+    productOverview: organizations[4].productOverview,
+    targetIndustries: ["energy", "telecommunications"], targetCompanySizes: ["501-1000", "1001-5000"], targetRegions: ["north_america"], targetPersonas: ["vp", "director"],
+    targetTitles: ["VP Field Operations", "Director of Dispatch", "Chief Operating Officer"],
+    qualificationCriteria: ["Manages 150+ field technicians", "Replacing or evaluating scheduling software in the next 12 months"],
+    meeting: 500, bonus: 2_500, budget: 7_500, maxIntroductions: 15,
+  }),
+  priceCampaign({
+    id: "c-207", orgId: "org-ledgerline", status: "paused", campaignType: "icp", createdAt: daysAgo(70), publishedAt: daysAgo(68), expiresAt: daysAhead(10),
+    title: "Controllers at venture-backed software companies",
+    summary: "Paused while the team works through current meetings.",
+    productOverview: organizations[1].productOverview,
+    targetIndustries: ["software"], targetCompanySizes: ["51-200", "201-500"], targetRegions: ["north_america"],
+    targetTitles: ["Controller", "VP Finance"], qualificationCriteria: ["Series B or later"],
+    meeting: 500, budget: 5_000, maxIntroductions: 10,
+  }),
+  priceCampaign({
+    id: "c-208", orgId: "org-meridian", status: "pending_review", campaignType: "icp", createdAt: daysAgo(2), publishedAt: null, expiresAt: daysAhead(90),
+    title: "Procurement leaders at regional banks and credit unions",
+    summary: "Heads of procurement and vendor management at institutions with $5B+ in assets.",
+    productOverview: organizations[5].productOverview,
+    targetIndustries: ["financial_services"], targetCompanySizes: ["501-1000", "1001-5000"], targetRegions: ["north_america"],
+    targetTitles: ["Head of Procurement", "VP Vendor Management"], qualificationCriteria: ["Owns third-party risk or procurement intake"],
+    meeting: 800, budget: 8_000, maxIntroductions: 10,
+  }),
+  priceCampaign({
+    id: "c-209", orgId: "org-cadence", status: "draft", campaignType: "icp", createdAt: daysAgo(1), publishedAt: null, expiresAt: daysAhead(120),
+    title: "Member services leaders at credit unions",
+    summary: "Draft — expanding into credit unions with 100k+ members.",
+    productOverview: cadenceProduct,
+    targetIndustries: ["financial_services"], targetCompanySizes: ["201-500", "501-1000"], targetRegions: ["north_america"],
+    targetTitles: ["VP Member Services", "Chief Operating Officer"], qualificationCriteria: ["100,000+ members"],
+    meeting: 600, budget: 6_000, maxIntroductions: 10,
+  }),
+];
+
+// -----------------------------------------------------------------------------
+// Prospects (personal data — visible to companies only after consent)
+// -----------------------------------------------------------------------------
+type P = Omit<Prospect, "id" | "scoutId">;
+const prospectSeeds: [string, string, P][] = [
+  ["p-1", "s-mara", { fullName: "Elena Vasquez", email: "elena.vasquez@harborline.example", title: "VP Customer Experience", companyName: "Harborline Mutual", companyDomain: "harborline.example", companySize: "1001-5000", industry: "insurance", linkedinUrl: "https://www.linkedin.com/in/elena-vasquez-example" }],
+  ["p-2", "s-mara", { fullName: "Robert Haines", email: "rhaines@pinecresthealth.example", title: "Chief Operating Officer", companyName: "Pinecrest Health Plan", companyDomain: "pinecresthealth.example", companySize: "1001-5000", industry: "healthcare" }],
+  ["p-3", "s-mara", { fullName: "Grace Liu", email: "grace.liu@granitestate.example", title: "Head of Contact Center Operations", companyName: "Granite State Insurance", companyDomain: "granitestate.example", companySize: "5001+", industry: "insurance" }],
+  ["p-4", "s-mara", { fullName: "Samuel Osei", email: "samuel.osei@brightwave.example", title: "VP Digital Care", companyName: "Brightwave Mobile", companyDomain: "brightwave.example", companySize: "5001+", industry: "telecommunications" }],
+  ["p-5", "s-mara", { fullName: "Linda Moreau", email: "lmoreau@ostrander.example", title: "Chief Financial Officer", companyName: "Ostrander Manufacturing", companyDomain: "ostrander.example", companySize: "501-1000", industry: "manufacturing" }],
+  ["p-6", "s-mara", { fullName: "Peter Novak", email: "pnovak@bayside-dental.example", title: "Director of Operations", companyName: "Bayside Dental Group", companyDomain: "bayside-dental.example", companySize: "201-500", industry: "healthcare" }],
+  ["p-7", "s-hannah", { fullName: "Andre Whitfield", email: "awhitfield@corvidtel.example", title: "SVP Customer Care", companyName: "Corvid Telecom", companyDomain: "corvidtel.example", companySize: "5001+", industry: "telecommunications" }],
+  ["p-8", "s-hannah", { fullName: "Monica Reyes-Hart", email: "mreyeshart@summitlife.example", title: "VP Customer Experience", companyName: "Summit Life", companyDomain: "summitlife.example", companySize: "1001-5000", industry: "insurance" }],
+  ["p-9", "s-priya", { fullName: "Grace Liu", email: "Grace.Liu@granitestate.example", title: "Head of Contact Center Operations", companyName: "Granite State Insurance", companyDomain: "granitestate.example", companySize: "5001+", industry: "insurance" }],
+  ["p-10", "s-priya", { fullName: "Dr. Owen Bramley", email: "obramley@lakeshorehealth.example", title: "Chief Information Security Officer", companyName: "Lakeshore Health System", companyDomain: "lakeshorehealth.example", companySize: "5001+", industry: "healthcare" }],
+  ["p-11", "s-daniel", { fullName: "Karen Whitlock", email: "kwhitlock@ironvale.example", title: "Chief Financial Officer", companyName: "Ironvale Tools", companyDomain: "ironvale.example", companySize: "1001-5000", industry: "manufacturing" }],
+  ["p-12", "s-tomasz", { fullName: "Luis Carrera", email: "lcarrera@kesslerfoods.example", title: "VP Transportation", companyName: "Kessler Foods", companyDomain: "kesslerfoods.example", companySize: "5001+", industry: "manufacturing" }],
+  ["p-13", "s-daniel", { fullName: "Naomi Fischer", email: "nfischer@westbrookbank.example", title: "Chief Operating Officer", companyName: "Westbrook Bank", companyDomain: "westbrookbank.example", companySize: "1001-5000", industry: "financial_services" }],
+  ["p-14", "s-hannah", { fullName: "Calvin Brooks", email: "cbrooks@tidewatercable.example", title: "Director of Care Operations", companyName: "Tidewater Cable", companyDomain: "tidewatercable.example", companySize: "1001-5000", industry: "telecommunications" }],
+  ["p-15", "s-priya", { fullName: "Imani Grant", email: "igrant@crestview.example", title: "VP Member Experience", companyName: "Crestview Health Plan", companyDomain: "crestview.example", companySize: "1001-5000", industry: "healthcare" }],
+];
+export const prospects: Prospect[] = prospectSeeds.map(([id, scoutId, p]) => ({ id, scoutId, ...p }));
+
+// -----------------------------------------------------------------------------
+// Introductions — history is generated from the path so it always obeys the rules
+// -----------------------------------------------------------------------------
+interface IntroSeed {
+  id: string; campaignId: string; prospectId: string;
+  path: IntroductionStatus[]; // statuses after "proposed", in order
+  proposed: number; last: number; // days ago
+  relationship: Relationship; years: number; context: string; relevance: string;
+  deal?: DealStage[]; notes?: Partial<Record<IntroductionStatus, string>>;
+  meetingInDays?: number; duplicateOf?: string; conflict?: string;
+}
+
+const seeds: IntroSeed[] = [
   {
-    id: "s-2201", bountyId: "b-1042", scoutId: "u-scout-1", consent: "granted", status: "final_interview",
-    candidate: { name: "Elena Marsh", title: "Senior Backend Engineer", company: "Fictional Payments Co.", location: "Jersey City, NJ", years: 9 },
-    submittedAt: d(5), ownershipExpiresAt: ahead(175),
-    history: hist([["submitted", 5], ["under_review", 5], ["accepted_for_screening", 4, "Strong ledger background"], ["interviewing", 3], ["final_interview", 1, "Onsite scheduled Dec 15"]]),
+    id: "i-301", campaignId: "c-201", prospectId: "p-1", proposed: 41, last: 6,
+    path: ["under_review", "approved", "consent_confirmed", "introduction_made", "meeting_scheduled", "meeting_completed", "qualification_verified", "reward_approved", "reward_paid"],
+    deal: ["opportunity_created"], relationship: "former_colleague", years: 7,
+    context: "Elena ran claims intake under me at Granite Shield for five years; we still have dinner every quarter.",
+    relevance: "Harborline is consolidating three call centers into one and Elena told me in October she is evaluating voice automation for 2027.",
   },
   {
-    id: "s-2202", bountyId: "b-1042", scoutId: "u-scout-1", consent: "granted", status: "interviewing",
-    candidate: { name: "Omar Haddad", title: "Staff Engineer", company: "Example Clearing Ltd.", location: "Remote (NJ)", years: 11 },
-    submittedAt: d(4), ownershipExpiresAt: ahead(176),
-    history: hist([["submitted", 4], ["under_review", 4], ["accepted_for_screening", 3], ["interviewing", 2]]),
+    id: "i-302", campaignId: "c-201", prospectId: "p-2", proposed: 26, last: 1,
+    path: ["approved", "consent_confirmed", "introduction_made", "meeting_scheduled", "meeting_completed"],
+    relationship: "client", years: 4,
+    context: "Robert was my client when I advised Pinecrest on member-services staffing in 2024; we speak every couple of months.",
+    relevance: "Pinecrest's open-enrollment call spikes overwhelm their staff each November; Robert asked me for vendors who can absorb volume without hiring.",
   },
   {
-    id: "s-2203", bountyId: "b-1042", scoutId: "u-scout-3", consent: "requested", status: "submitted",
-    candidate: { name: "Consent pending", title: "Backend Engineer", company: "—", location: "New York, NY", years: 7 },
-    submittedAt: d(0), ownershipExpiresAt: ahead(180),
-    history: hist([["submitted", 0]]),
+    id: "i-303", campaignId: "c-201", prospectId: "p-3", proposed: 17, last: 2, meetingInDays: 4,
+    path: ["under_review", "approved", "consent_confirmed", "introduction_made", "meeting_scheduled"],
+    relationship: "former_manager_or_report", years: 9,
+    context: "Grace reported to me for six years at Granite Shield before moving to Granite State; I was a reference for her current role.",
+    relevance: "Her board has asked for a 20% cost-to-serve reduction in 2027 and she's building a business case for automation.",
   },
   {
-    id: "s-2204", bountyId: "b-1042", scoutId: "u-scout-4", consent: "granted", status: "under_review", duplicateOf: "s-2202",
-    candidate: { name: "Omar Haddad", title: "Staff Engineer", company: "Example Clearing Ltd.", location: "Remote (NJ)", years: 11 },
-    submittedAt: d(1), ownershipExpiresAt: ahead(179),
-    history: hist([["submitted", 1], ["under_review", 1]]),
+    id: "i-304", campaignId: "c-202", prospectId: "p-4", proposed: 5, last: 1,
+    path: ["approved"], relationship: "community", years: 3,
+    context: "Samuel and I co-chair the Northeast CX Leaders roundtable and have presented together twice.",
+    relevance: "Brightwave is rebuilding its digital care stack and Samuel mentioned voice is the gap he hasn't solved.",
   },
   {
-    id: "s-2205", bountyId: "b-1042", scoutId: "u-scout-1", consent: "granted", status: "rejected",
-    candidate: { name: "Rui Tanaka", title: "Backend Engineer", company: "Sample Neobank", location: "Brooklyn, NY", years: 5 },
-    submittedAt: d(6), ownershipExpiresAt: ahead(174),
-    history: hist([["submitted", 6], ["under_review", 6], ["rejected", 5, "Looking for more ledger depth"]]),
+    id: "i-305", campaignId: "c-203", prospectId: "p-5", proposed: 2, last: 2,
+    path: [], relationship: "personal", years: 12,
+    context: "Linda and I have been friends since business school and our families vacation together.",
+    relevance: "Ostrander just added two banks after an acquisition and Linda complained the cash position now takes her team half a day.",
+    conflict: "Linda is a close personal friend. I have no financial relationship with Ostrander.",
   },
   {
-    id: "s-2206", bountyId: "b-1048", scoutId: "u-scout-1", consent: "granted", status: "offer_extended",
-    candidate: { name: "Grace Abernathy", title: "Engineering Manager", company: "Placeholder Bank", location: "New York, NY", years: 13 },
-    submittedAt: d(9), ownershipExpiresAt: ahead(171),
-    history: hist([["submitted", 9], ["under_review", 9], ["accepted_for_screening", 8], ["interviewing", 7], ["final_interview", 4], ["offer_extended", 1]]),
+    id: "i-306", campaignId: "c-201", prospectId: "p-6", proposed: 20, last: 18,
+    path: ["under_review", "rejected"], relationship: "client", years: 2,
+    context: "Peter hired me in 2025 to review their scheduling process for front-desk calls.",
+    relevance: "They have long hold times on their appointment line and want to automate rescheduling.",
+    notes: { rejected: "Below our 500-employee minimum and call volume is too low to qualify." },
   },
   {
-    id: "s-2207", bountyId: "b-1046", scoutId: "u-scout-1", consent: "granted", status: "guarantee_period",
-    candidate: { name: "Lucas Petrov", title: "Senior SRE", company: "Demo Cloud Inc.", location: "Seattle, WA", years: 8 },
-    submittedAt: d(78), ownershipExpiresAt: ahead(102),
-    history: hist([["submitted", 78], ["under_review", 77], ["accepted_for_screening", 75], ["interviewing", 70], ["offer_extended", 62], ["offer_accepted", 60], ["hired", 46, "Start date Oct 26"], ["guarantee_period", 46]]),
+    id: "i-307", campaignId: "c-202", prospectId: "p-7", proposed: 9, last: 1,
+    path: ["approved", "consent_confirmed"], relationship: "client", years: 8,
+    context: "Andre was my largest account at Brightline Networks for eight years; I managed the relationship end to end.",
+    relevance: "Corvid's care NPS dropped after their billing migration and Andre is under pressure to cut wait times before Q2.",
   },
   {
-    id: "s-2208", bountyId: "b-1043", scoutId: "u-scout-2", consent: "granted", status: "accepted_for_screening",
-    candidate: { name: "Ingrid Solberg", title: "ML Infrastructure Lead", company: "Sample Research Lab", location: "Oslo, NO", years: 10 },
-    submittedAt: d(2), ownershipExpiresAt: ahead(178),
-    history: hist([["submitted", 2], ["under_review", 2], ["accepted_for_screening", 1]]),
+    id: "i-308", campaignId: "c-201", prospectId: "p-8", proposed: 1, last: 1,
+    path: [], relationship: "former_colleague", years: 5,
+    context: "Monica and I worked together at a CX consultancy for three years and stay in touch through the same peer group.",
+    relevance: "Summit Life is expanding its service center and Monica asked about automation for after-hours calls.",
   },
   {
-    id: "s-2209", bountyId: "b-1050", scoutId: "u-scout-1", consent: "granted", status: "bounty_payable",
-    candidate: { name: "Noor Aziz", title: "Developer Advocate", company: "Example DevTools", location: "Remote (US)", years: 6 },
-    submittedAt: d(170), ownershipExpiresAt: ahead(10),
-    history: hist([["submitted", 170], ["under_review", 169], ["accepted_for_screening", 166], ["interviewing", 160], ["offer_extended", 150], ["offer_accepted", 148], ["hired", 135], ["guarantee_period", 135], ["bounty_payable", 2, "Guarantee elapsed"]]),
+    id: "i-309", campaignId: "c-201", prospectId: "p-9", proposed: 3, last: 3, duplicateOf: "i-303",
+    path: [], relationship: "community", years: 2,
+    context: "I met Grace at an industry security and operations summit and we have stayed in touch since.",
+    relevance: "She mentioned her team is looking at AI for call handling to reduce costs.",
   },
   {
-    id: "s-2210", bountyId: "b-1046", scoutId: "u-scout-1", consent: "granted", status: "bounty_paid",
-    candidate: { name: "Hana Kobayashi", title: "Staff Engineer", company: "Demo Build Systems", location: "Remote (US)", years: 12 },
-    submittedAt: d(260), ownershipExpiresAt: d(80),
-    history: hist([["submitted", 260], ["under_review", 259], ["accepted_for_screening", 257], ["interviewing", 250], ["offer_extended", 240], ["offer_accepted", 238], ["hired", 225], ["guarantee_period", 225], ["bounty_payable", 135], ["bounty_paid", 128]]),
+    id: "i-310", campaignId: "c-204", prospectId: "p-10", proposed: 30, last: 3,
+    path: ["approved", "consent_confirmed", "introduction_made", "meeting_scheduled", "meeting_completed", "qualification_verified", "reward_approved"],
+    relationship: "former_colleague", years: 10,
+    context: "Owen and I ran security at neighbouring health systems and co-founded a regional CISO working group.",
+    relevance: "Lakeshore failed a device-inventory audit finding this year and Owen has budget to fix it in Q1.",
   },
   {
-    id: "s-2211", bountyId: "b-1044", scoutId: "u-scout-1", consent: "granted", status: "withdrawn",
-    candidate: { name: "Felix Brandt", title: "Threat Hunter", company: "Sample MSSP", location: "Remote (US)", years: 7 },
-    submittedAt: d(10), ownershipExpiresAt: ahead(170),
-    history: hist([["submitted", 10], ["under_review", 9], ["withdrawn", 7, "Candidate accepted another offer"]]),
+    id: "i-311", campaignId: "c-203", prospectId: "p-11", proposed: 36, last: 8,
+    path: ["under_review", "approved", "consent_confirmed", "introduction_made", "meeting_scheduled", "meeting_completed", "qualification_verified", "reward_approved", "reward_paid"],
+    deal: ["opportunity_created", "closed_won"], relationship: "former_colleague", years: 6,
+    context: "Karen and I worked together in Ostrander's finance team for six years before she joined Ironvale.",
+    relevance: "Ironvale has 22 bank accounts across four countries and forecasts cash in a shared spreadsheet.",
+  },
+  {
+    id: "i-312", campaignId: "c-205", prospectId: "p-12", proposed: 14, last: 1,
+    path: ["approved", "consent_confirmed", "introduction_made", "meeting_scheduled", "meeting_completed"],
+    relationship: "client", years: 5,
+    context: "I redesigned Kessler's Midwest distribution network in 2023 and worked with Luis weekly for a year.",
+    relevance: "Kessler's truckload rates are 9% above market on their top lanes and Luis is re-bidding in February.",
+  },
+  {
+    id: "i-313", campaignId: "c-201", prospectId: "p-13", proposed: 2, last: 1,
+    path: ["under_review"], relationship: "board_or_advisor", years: 3,
+    context: "Naomi and I sit on the advisory board of a regional fintech accelerator and meet monthly.",
+    relevance: "Westbrook is replacing its IVR in 2027 and Naomi is gathering vendor options before an RFP.",
+  },
+  {
+    id: "i-314", campaignId: "c-202", prospectId: "p-14", proposed: 24, last: 4,
+    path: ["approved", "consent_confirmed", "introduction_made", "meeting_scheduled", "no_show", "disputed"],
+    relationship: "client", years: 6,
+    context: "Calvin was a key contact on the Tidewater account I managed for six years.",
+    relevance: "Tidewater's care team is understaffed after a reorg and Calvin is looking at automation options.",
+    notes: {
+      no_show: "Prospect did not join the scheduled call and did not respond to two follow-ups.",
+      disputed: "Calvin had a family emergency that morning and has already asked to rebook — he emailed both of us.",
+    },
+  },
+  {
+    id: "i-315", campaignId: "c-201", prospectId: "p-15", proposed: 33, last: 2,
+    path: ["approved", "consent_confirmed", "introduction_made", "meeting_scheduled", "meeting_completed", "qualification_verified"],
+    relationship: "former_colleague", years: 4,
+    context: "Imani and I worked together on a payer security program for four years.",
+    relevance: "Crestview is consolidating member-services vendors and Imani is running the evaluation.",
   },
 ];
 
-/** Simulated ledger lines (scout_payable side shown to scouts; three lines per placement). */
-export const ledger: LedgerLine[] = submissions
-  .filter((s) => ["guarantee_period", "bounty_payable", "bounty_paid"].includes(s.status))
-  .flatMap((s) => {
-    const b = bounties.find((x) => x.id === s.bountyId)!;
-    const status: LedgerLine["status"] =
-      s.status === "bounty_paid" ? "paid" : s.status === "bounty_payable" ? "approved" : "pending";
-    const at = s.history.find((h) => h.to === "hired")!.at;
-    return [
-      { id: `${s.id}-e`, submissionId: s.id, account: "employer_payable", amountCents: -b.bountyCents, status, createdAt: at, memo: "Bounty obligation" },
-      { id: `${s.id}-s`, submissionId: s.id, account: "scout_payable", amountCents: b.scoutRewardCents, status, createdAt: at, memo: "Scout reward" },
-      { id: `${s.id}-p`, submissionId: s.id, account: "platform_revenue", amountCents: b.platformFeeCents, status, createdAt: at, memo: "Platform fee" },
-    ] satisfies LedgerLine[];
+/** Picks who made a move, using the same rules the app enforces. */
+function actorFor(from: IntroductionStatus, to: IntroductionStatus): Actor {
+  for (const a of ["system", "scout", "company", "admin"] as Actor[]) if (canTransition(from, to, a)) return a;
+  throw new Error(`fixture path not allowed: ${from} -> ${to}`);
+}
+
+function buildIntroduction(s: IntroSeed): Introduction {
+  const c = campaigns.find((x) => x.id === s.campaignId)!;
+  const p = prospects.find((x) => x.id === s.prospectId)!;
+  const exclusion = exclusions.some((e) => e.orgId === c.orgId && (p.companyDomain === e.domain || p.companyDomain.endsWith(`.${e.domain}`)));
+  const steps = s.path.length + (s.deal?.length ?? 0);
+  const span = s.proposed - s.last;
+  const at = (k: number) => daysAgo(s.proposed - (steps ? (span * k) / steps : 0));
+  const history: HistoryEvent[] = [{ at: daysAgo(s.proposed), actor: "scout", track: "status", from: null, to: "proposed", note: "Introduction proposed" }];
+  let status: IntroductionStatus = "proposed";
+  let meetingAt: string | undefined;
+  s.path.forEach((to, k) => {
+    const note = s.notes?.[to] ?? (to === "consent_confirmed" ? "Prospect confirmed the introduction and the relationship" : undefined);
+    history.push({ at: at(k + 1), actor: actorFor(status, to), track: "status", from: status, to, note });
+    if (to === "meeting_scheduled") meetingAt = s.meetingInDays ? daysAhead(s.meetingInDays) : at(k + 1.5);
+    status = to;
   });
+  let dealStage: DealStage = "none";
+  (s.deal ?? []).forEach((to, k) => {
+    history.push({ at: at(s.path.length + k + 1), actor: "company", track: "deal", from: dealStage, to });
+    dealStage = to;
+  });
+  const consent: ConsentState = s.path.includes("consent_confirmed") ? "granted" : s.path.includes("approved") ? "requested" : "none";
+  return {
+    id: s.id, campaignId: c.id, orgId: c.orgId, scoutId: p.scoutId, prospectId: p.id, status, dealStage, consent,
+    prospectTitle: p.title, prospectCompany: p.companyName, prospectCompanyDomain: p.companyDomain,
+    prospectCompanySize: p.companySize, prospectIndustry: p.industry,
+    relationship: s.relationship, relationshipYears: s.years, relationshipContext: s.context, relevanceNote: s.relevance,
+    hasConflict: Boolean(s.conflict), conflictDetails: s.conflict,
+    ownershipExpiresAt: new Date(Date.parse(daysAgo(s.proposed)) + c.ownershipWindowDays * 86_400_000).toISOString(),
+    duplicateOf: s.duplicateOf, exclusionMatch: exclusion,
+    rejectionReason: s.notes?.rejected ?? s.notes?.duplicate,
+    meetingAt, proposedAt: daysAgo(s.proposed), updatedAt: history[history.length - 1].at, history,
+  };
+}
 
-export interface AuditEntry { id: number; at: string; actor: string; action: string; entity: string }
-export const auditLog: AuditEntry[] = [
-  { id: 9013, at: d(0), actor: "ops@scoutline (admin)", action: "bounty.submitted_for_review", entity: "bounty b-1052" },
-  { id: 9012, at: d(1), actor: "system", action: "submission.flagged_duplicate", entity: "submission s-2204" },
-  { id: 9011, at: d(1), actor: "Erin Vale (Ledgerworks)", action: "submission.offer_extended", entity: "submission s-2206" },
-  { id: 9010, at: d(2), actor: "ops@scoutline (admin)", action: "submission.bounty_payable", entity: "submission s-2209" },
-  { id: 9009, at: d(4), actor: "ops@scoutline (admin)", action: "scout.verification.pending", entity: "scout dana_whitfield" },
-  { id: 9008, at: d(6), actor: "Erin Vale (Ledgerworks)", action: "bounty.created", entity: "bounty b-1042" },
-];
+export const introductions: Introduction[] = seeds.map(buildIntroduction);
 
-export interface Dispute { id: string; submissionId: string; kind: string; status: string; openedAt: string; summary: string }
+/** Ledger lines implied by an introduction's state, mirroring the SQL functions. */
+export function ledgerFor(i: Introduction, c: Campaign): LedgerLine[] {
+  const out: LedgerLine[] = [];
+  const verified = i.history.find((h) => h.track === "status" && h.to === "qualification_verified");
+  if (verified) {
+    const status = i.status === "reward_paid" ? "paid" : i.status === "reward_approved" ? "approved"
+      : i.status === "rejected" || i.status === "duplicate" ? "void" : "pending";
+    out.push(
+      { id: `${i.id}-m1`, introductionId: i.id, orgId: i.orgId, scoutId: null, kind: "meeting", account: "company_payable", amountCents: -c.meetingBountyCents, status, memo: "Qualified meeting", createdAt: verified.at },
+      { id: `${i.id}-m2`, introductionId: i.id, orgId: i.orgId, scoutId: i.scoutId, kind: "meeting", account: "scout_payable", amountCents: c.scoutMeetingRewardCents, status, memo: "Scout meeting reward", createdAt: verified.at },
+      { id: `${i.id}-m3`, introductionId: i.id, orgId: i.orgId, scoutId: null, kind: "meeting", account: "platform_revenue", amountCents: c.meetingFeeCents, status, memo: "Platform fee", createdAt: verified.at },
+    );
+  }
+  const won = i.history.find((h) => h.track === "deal" && h.to === "closed_won");
+  if (won && c.dealBonusCents && c.dealFeeCents !== null && c.scoutDealRewardCents !== null) {
+    out.push(
+      { id: `${i.id}-d1`, introductionId: i.id, orgId: i.orgId, scoutId: null, kind: "deal_bonus", account: "company_payable", amountCents: -c.dealBonusCents, status: "pending", memo: "Closed-deal bonus", createdAt: won.at },
+      { id: `${i.id}-d2`, introductionId: i.id, orgId: i.orgId, scoutId: i.scoutId, kind: "deal_bonus", account: "scout_payable", amountCents: c.scoutDealRewardCents, status: "pending", memo: "Scout deal bonus", createdAt: won.at },
+      { id: `${i.id}-d3`, introductionId: i.id, orgId: i.orgId, scoutId: null, kind: "deal_bonus", account: "platform_revenue", amountCents: c.dealFeeCents, status: "pending", memo: "Platform fee", createdAt: won.at },
+    );
+  }
+  return out;
+}
+
+export const ledger: LedgerLine[] = introductions.flatMap((i) => ledgerFor(i, campaigns.find((c) => c.id === i.campaignId)!));
+
+// -----------------------------------------------------------------------------
+// Integrity, audit and notifications
+// -----------------------------------------------------------------------------
 export const disputes: Dispute[] = [
-  { id: "dsp-31", submissionId: "s-2204", kind: "duplicate", status: "open", openedAt: d(1),
-    summary: "Second scout submitted a candidate already owned by another scout at this employer. Second scout claims a direct relationship." },
-  { id: "dsp-29", submissionId: "s-2207", kind: "attribution", status: "under_review", openedAt: d(20),
-    summary: "Employer states the candidate had applied directly 3 weeks before the scout's submission." },
+  {
+    id: "d-1", introductionId: "i-314", raisedBy: "Hannah Cole", kind: "no_show", status: "open", createdAt: daysAgo(4),
+    description: "The prospect had a family emergency the morning of the call and emailed both me and Cadence to rebook. I'd like the no-show reversed so the meeting can be rescheduled.",
+  },
+  {
+    id: "d-2", introductionId: "i-309", raisedBy: "Jordan Ellis (Cadence Voice)", kind: "duplicate", status: "under_review", createdAt: daysAgo(3),
+    description: "This appears to be the same prospect as an introduction we approved two weeks ago from another Scout.",
+  },
 ];
 
-export const riskFlags = [
-  { id: "rf-7", entity: "scout jules_carvalho", reason: "3 submissions flagged as duplicates in 7 days", severity: "medium" as const },
-  { id: "rf-6", entity: "org meridian-systems", reason: "Email domain does not match website domain", severity: "low" as const },
+export const riskFlags: RiskFlag[] = [
+  { id: "r-1", entity: "introduction", entityId: "i-309", reason: "Possible duplicate of an earlier introduction (same email after normalisation)", severity: "medium", status: "open", createdAt: daysAgo(3) },
+  { id: "r-2", entity: "introduction", entityId: "i-308", reason: "Prospect's company is on the company's exclusion list", severity: "low", status: "open", createdAt: daysAgo(1) },
+  { id: "r-3", entity: "scout", entityId: "s-ana", reason: "Signed up with a personal email domain; LinkedIn not yet verified", severity: "low", status: "open", createdAt: daysAgo(1) },
 ];
 
-/** Demo identities used until authentication is wired up (Milestone 2). */
-export const DEMO = { scoutId: "u-scout-1", employerOrgId: "org-ledgerworks", employerName: "Erin Vale" };
+export const auditLog: AuditEntry[] = [
+  { id: "a-9", at: daysAgo(1), actor: "Cadence Voice", action: "introduction.meeting_completed", entity: "i-302" },
+  { id: "a-8", at: daysAgo(2), actor: "Meridian Procure", action: "campaign.submitted_for_review", entity: "c-208" },
+  { id: "a-7", at: daysAgo(3), actor: "Scoutlane Ops", action: "introduction.reward_approved", entity: "i-310", detail: "Meeting confirmed by both parties" },
+  { id: "a-6", at: daysAgo(4), actor: "Hannah Cole", action: "introduction.disputed", entity: "i-314" },
+  { id: "a-5", at: daysAgo(6), actor: "Scoutlane Ops", action: "introduction.reward_paid", entity: "i-301", detail: "Simulated payout" },
+  { id: "a-4", at: daysAgo(16), actor: "Scoutlane Ops", action: "campaign.approved", entity: "c-206" },
+  { id: "a-3", at: daysAgo(28), actor: "Scoutlane Ops", action: "campaign.approved", entity: "c-202" },
+  { id: "a-2", at: daysAgo(45), actor: "Scoutlane Ops", action: "campaign.approved", entity: "c-201" },
+  { id: "a-1", at: daysAgo(110), actor: "Scoutlane Ops", action: "scout.verification.verified", entity: "s-mara" },
+];
+
+export const notifications: Notification[] = [
+  { id: "n-1", audience: "scout", at: daysAgo(1), title: "Meeting completed", body: "Cadence Voice confirmed the meeting with the COO at Pinecrest Health Plan. Scoutlane is verifying it.", href: "/scout/introductions/i-302", read: false },
+  { id: "n-2", audience: "scout", at: daysAgo(1), title: "Approved — waiting on your prospect", body: "Cadence Voice approved your introduction at Brightwave Mobile. We've emailed Samuel a confirmation link.", href: "/scout/introductions/i-304", read: false },
+  { id: "n-3", audience: "scout", at: daysAgo(6), title: "Reward paid", body: "$600 for your Harborline Mutual introduction was paid (simulated).", href: "/scout/earnings", read: true },
+  { id: "n-4", audience: "scout", at: daysAgo(18), title: "Introduction not accepted", body: "Bayside Dental Group was below the campaign's 500-employee minimum.", href: "/scout/introductions/i-306", read: true },
+  { id: "n-5", audience: "company", at: daysAgo(1), title: "New introduction", body: "VP Customer Experience at Summit Life — matches your exclusion list.", href: "/company/introductions/i-308", read: false },
+  { id: "n-6", audience: "company", at: daysAgo(1), title: "New introduction", body: "Chief Operating Officer at Westbrook Bank, from Daniel Reyes.", href: "/company/introductions/i-313", read: false },
+  { id: "n-7", audience: "company", at: daysAgo(2), title: "Meeting in 4 days", body: "Head of Contact Center Operations, Granite State Insurance.", href: "/company/meetings", read: true },
+];
+
+/** Campaigns the demo Scout has saved. */
+export const savedCampaigns: Record<string, string[]> = { "s-mara": ["c-204", "c-206"] };

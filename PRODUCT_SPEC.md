@@ -1,78 +1,72 @@
 # Product specification
 
-## Vision
-A marketplace where companies pay fixed bounties for hires instead of agency fees, and people with strong technical networks (engineers, operators, independent recruiters) earn rewards for introducing candidates who get hired and stay. The economic model borrows from security bug-bounty platforms, but the workflows are built for recruiting.
+## One line
+A marketplace where B2B companies pay a fixed, transparent reward for **qualified meetings** with decision-makers, introduced by independent professionals who genuinely know them.
 
-Launch sectors: AI/ML, blockchain and Web3, fintech, cybersecurity, developer infrastructure, enterprise software.
+## Who it's for
+- **Companies** (seller side): B2B vendors with an ideal customer profile or a named account list, typically selling five- to seven-figure contracts where one meeting with the right person is worth hundreds or thousands of dollars.
+- **Scouts** (introducer side): former executives, consultants, founders, advisors, fractional leaders, salespeople and industry specialists with strong relationships in a sector.
+- **Prospects**: the decision-makers being introduced. They are not users of the product, but they must opt in, and the product protects their data.
+- **Operations** (Scoutlane staff): verify accounts, moderate campaigns, verify meetings, settle payments, resolve disputes.
 
-## Economics
-- The employer sets a **total bounty** per role (e.g. $20,000).
-- The platform keeps a **configurable fee** (default 25%, minimum $1,000). The scout receives the rest ($15,000).
-- Fee settings live in the `fee_schedules` table, not in code. A bounty **snapshots** its fee when created; once published, its economics are locked, so later fee changes never alter an agreed deal.
-- The obligation is created at **hire**, becomes **payable** after the **guarantee period** (default 90 days), and is **paid** after admin approval.
-- Phase 1–3: payments are a **simulated ledger** with manual admin approval. Real money (Stripe Connect) needs explicit founder approval.
+## First milestone that matters
+One company pays for one successful introduction through Scoutlane. Everything in the MVP serves that path; everything else waits.
 
-## Users and permissions
+## Core objects
+- **Campaign**: what the company sells; target industries, company sizes, markets, seniority and titles; optional named target accounts; qualification and disqualification criteria; meeting reward, optional closed-deal bonus, maximum introductions, total budget, per-Scout limit, closing date. Lifecycle: draft → pending review → active ⇄ paused → closed (or rejected by review). Rewards are locked once published; budget and cap can only grow.
+- **Introduction**: one prospect proposed by one Scout for one campaign, with the relationship (type, years, description), why now, conflict-of-interest disclosure and three attestations.
+- **Ledger**: every payable event writes three lines that sum to zero (company −, Scout +, platform +).
 
-| Capability | Employer | Scout | Admin |
-| --- | --- | --- | --- |
-| Create/edit draft bounties | owner, admin, recruiter | — | ✓ |
-| Publish a bounty | — (submits for review) | — | ✓ |
-| Browse published bounties | ✓ | ✓ | ✓ |
-| Submit candidates | — | verified scouts only | — |
-| See candidate details | only after candidate consent | own candidates | ✓ |
-| Move a submission through the pipeline | ✓ (up to guarantee period) | withdraw only | ✓ |
-| Release payment (payable → paid) | — | — | ✓ |
-| Verify accounts, set fees, read audit log | — | — | ✓ |
+## Introduction lifecycle
+Main path: proposed → under review → approved → prospect confirmed → introduction made → meeting scheduled → meeting completed → qualification verified → reward approved → reward paid.
 
-Organization roles: `owner`, `admin`, `recruiter`, `hiring_manager`.
+Side states: rejected, duplicate, withdrawn, meeting canceled, no-show, disputed. Deal stage is a **separate track** that starts once the meeting is completed: none → opportunity created → closed won / closed lost. Meeting rewards never wait for a deal; closed-won triggers the optional bonus.
 
-## Candidate lifecycle
+| Who | Can do |
+| --- | --- |
+| Company | start review, approve, reject or mark duplicate (with reason); record meetings as held, canceled or no-show; reject after a meeting (with reason); dispute a verified reward; set deal stage |
+| Scout | withdraw (before the meeting is held); mark the introduction made; schedule and reschedule; dispute a rejection, duplicate or no-show |
+| Prospect | confirm or decline through an emailed link (simulated by `/consent/[id]`) |
+| Operations | everything a company can do, plus verify qualification, approve and pay rewards, resolve disputes, settle deal bonuses |
 
-```
-submitted → under_review → accepted_for_screening → interviewing → final_interview
-  → offer_extended → offer_accepted → hired → guarantee_period → bounty_payable → bounty_paid
-Any live stage → rejected (reason required) · Before offer acceptance → withdrawn (by scout)
-```
-- Every change is recorded with a timestamp, actor and note (`submission_events`).
-- `interviewing → offer_extended` may skip the final interview.
-- A candidate who leaves during the guarantee period becomes `rejected` and the unpaid obligation is voided.
+The rules live in `src/lib/domain/introduction-status.ts` and in SQL; a test checks they agree for every combination.
 
-## Attribution rules (proposed defaults — need founder confirmation)
-1. **Ownership window:** the first scout to submit a person to an **employer** (not just a role) owns that introduction for **180 days**.
-2. **Matching:** a person is identified by any of normalized email, LinkedIn slug, phone or GitHub. Values are hashed with a server-side key, so scouts never see each other's candidates.
-3. **Duplicates:** a later submission of the same person to the same employer is flagged automatically and linked to the earlier one. The first scout keeps attribution **even if the first submission was rejected**, until the window ends.
-4. **Withdrawn** submissions release ownership immediately.
-5. **Direct-applicant conflicts:** if an employer already had the person in its pipeline, it may open an attribution dispute with evidence. Admin decides.
-6. Disputes (attribution, duplicate, payment, guarantee, conduct) are opened by either party and resolved by admins. Every decision is audit-logged.
+## Business model
+The company sets the reward; the platform fee is **included**, not added on top, and shown on every campaign and on the prospect's disclosure.
 
-## Consent and privacy
-- A scout must attest that the candidate agreed. The candidate then receives an email with a **confirmation link**. The employer sees **nothing** about the candidate until they confirm (enforced in the database).
-- Consent is specific to one employer, versioned (the exact wording agreed to is recorded), and expires after 14 days if not confirmed.
-- Candidates can withdraw consent or request access or deletion through a public form. On deletion, personal fields are erased and the anonymized row is kept only so payment and attribution history stays consistent.
-- Résumés are stored in a private bucket; employers get time-limited signed links.
+| | Default |
+| --- | --- |
+| Company pays per verified meeting | $750 (example) |
+| Scout earns | $600 |
+| Platform fee | $150 (20%, configurable in `fee_schedules`; snapshotted on each campaign at publication) |
 
-## Reputation (Phase 3)
-Event-based points: accepted for screening (+5), placement (+100), guarantee completed (+50), rejected as unqualified (−2), duplicate or dispute lost (−10). The public profile shows placements, submissions and acceptance rate. Candidate identities are never shown.
+Nothing is owed for an introduction that doesn't produce a verified meeting. Budgets are enforced when an introduction is approved, so spend can't exceed what the company set.
+
+## Integrity rules (all enforced in code and the database)
+- **Double opt-in.** The company approves first, seeing only the prospect's title, company, size and the relationship. The prospect then confirms. Only then are name and contact details shared.
+- **Relationship verification.** The prospect confirms how they know the Scout. If they don't, the introduction is withdrawn and a high-severity risk flag is raised.
+- **No pay for contact details.** Money is created only when operations verify a completed meeting.
+- **Duplicate detection** via hashed email, LinkedIn and phone. The first Scout owns an introduction at that company for 180 days; duplicates are flagged without revealing who owns it.
+- **Exclusions.** Companies keep a private list of customers, open opportunities and do-not-contact domains; matches (including subdomains) are flagged.
+- **Disclosure.** Prospects are told the Scout may be rewarded and how much. Scouts disclose conflicts and attest that rewards are allowed by their employer.
+- **Limits.** Per-campaign introduction cap and budget; per-Scout active-introduction limit.
+- **Disputes and reports** from either side go to an operations queue; every privileged action is in an append-only audit log.
+
+## Out of scope for now
+CRM integrations, AI matching, live payments, messaging, complex automation, and anything recruiting-related.
+
+## Decisions made (by the founder or as defaults, can be changed)
+1. Product pivot to warm B2B introductions; recruiting removed (preserved at tag `recruiting-m1`).
+2. Default fee 20%, included in the company's reward, no minimum.
+3. Opt-in order: company first, then prospect (protects prospects from being contacted for companies that would say no).
+4. Meeting verification is done by operations after the company confirms.
+5. Payments are a simulated ledger with manual approval until live payments are explicitly approved.
 
 ## Open decisions for the founder
-These materially affect the business model, legal exposure or architecture. Defaults are already built in and can be changed.
-
-| # | Decision | Default built | Why it matters |
-| --- | --- | --- | --- |
-| 1 | **Product name** | "Scoutline" (placeholder) | Domain, trademark search, branding |
-| 2 | **Fee model:** fee inside the bounty (scout gets 75%) vs. on top (employer pays bounty + fee) | Inside, 25%, $1k minimum | Pricing and how bounties read to scouts |
-| 3 | **When employers pay:** on hire into escrow, or after the guarantee period | Obligation at hire, payable after guarantee | Collection risk vs. employer friction |
-| 4 | **Guarantee failure:** refund, replacement, or pro-rata | Void the obligation (full refund) | Revenue risk |
-| 5 | **Ownership window length and scope** (per employer, 180 days; survives rejection) | As stated | Fairness to scouts, gaming risk |
-| 6 | **Consent:** candidate email confirmation (strict) vs. scout attestation only | Strict email confirmation | GDPR/CCPA exposure vs. submission friction |
-| 7 | **Who can be a scout:** verified-only vs. open with limits | Verified only | Quality vs. supply growth |
-| 8 | **Launch geography** (US-only vs. US + EU/UK) | US-first; schema is currency-ready | EU = GDPR obligations; payout and tax rules (1099s) |
-| 9 | **Scout tax and payout onboarding** (Stripe Connect Express collects W-9/W-8) | Deferred to Phase 4 | Legal requirement before real payouts |
-| 10 | **Repository license** (public repository) | None (all rights reserved) | Public code without a license can be read but not legally reused |
-
-## Legal and compliance flags (need counsel before launch)
-- Paying third parties for referrals may need **recruitment-agency licensing** in some jurisdictions (e.g. parts of the EU and UK, and some US states for certain models).
-- Scouts are independent contractors: **contractor classification** and tax reporting.
-- **GDPR/CCPA:** lawful basis, data-processing agreements with employers, and a retention policy for candidate data.
-- Employer terms must make the bounty a binding obligation on hire, with a **non-circumvention** clause.
+1. **Pre-consent visibility.** Companies currently see title, company and relationship before the prospect confirms. Less is more private; more helps companies decide.
+2. **Meeting verification evidence.** What counts as proof (calendar invite, CRM record, prospect confirmation) and how long a company has to dispute after verification.
+3. **Deal bonus fee.** Currently the same 20% as meetings.
+4. **Launch geography and law.** Referral-fee disclosure rules, data-protection law (GDPR/UK GDPR/CCPA) and the tax and contractor status of Scouts need legal review before launch.
+5. **Exclusion probing.** A Scout could test domains to learn a company's customer list from rejections. Mitigation options: delay or generalize the rejection reason.
+6. **Repository license** for the public repo.
+7. **Final brand name** (`src/config/brand.ts`).

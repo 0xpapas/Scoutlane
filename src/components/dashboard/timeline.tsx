@@ -1,17 +1,26 @@
-import { STATUS_LABEL, type StatusEvent } from "@/lib/domain/submission-status";
+import type { HistoryEvent } from "@/data/fixtures";
+import { DEAL_LABEL, STATUS_LABEL, type DealStage, type IntroductionStatus } from "@/lib/domain/introduction-status";
 import { formatDate } from "@/lib/utils";
+import { brand } from "@/config/brand";
 
-export function StatusTimeline({ events }: { events: StatusEvent[] }) {
+const ACTOR: Record<HistoryEvent["actor"], string> = { scout: "Scout", company: "Company", admin: brand.name, system: "Prospect" };
+
+/** Timestamped history of an introduction (both the status and deal tracks). */
+export function Timeline({ events }: { events: HistoryEvent[] }) {
   return (
-    <ol className="relative space-y-2 border-l pl-4 text-[12.5px]">
-      {[...events].reverse().map((e, i) => (
-        <li key={`${e.to}-${e.at}`} className="relative">
-          <span className={`absolute -left-[21px] top-1.5 size-2 rounded-full ring-2 ring-surface ${i === 0 ? "bg-accent" : "bg-border-strong"}`} />
-          <div className="flex flex-wrap items-baseline gap-x-2">
-            <span className="font-medium">{STATUS_LABEL[e.to]}</span>
-            <time className="font-mono text-[11.5px] text-fg-subtle" dateTime={e.at}>{formatDate(e.at)}</time>
+    <ol className="space-y-3">
+      {[...events].reverse().map((e, k) => (
+        <li key={k} className="grid grid-cols-[12px_1fr] gap-3">
+          <span className={`mt-1.5 size-2 rounded-full ${k === 0 ? "bg-fg" : "bg-border-strong"}`} aria-hidden />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-baseline gap-x-2 text-[13px]">
+              <span className="font-medium">
+                {e.track === "deal" ? DEAL_LABEL[e.to as DealStage] : STATUS_LABEL[e.to as IntroductionStatus]}
+              </span>
+              <span className="text-[12px] text-fg-subtle">{ACTOR[e.actor]} · {formatDate(e.at)}</span>
+            </div>
+            {e.note && <p className="mt-0.5 text-[12.5px] text-fg-muted">{e.note}</p>}
           </div>
-          {e.note && <p className="text-fg-muted">{e.note}</p>}
         </li>
       ))}
     </ol>

@@ -1,9 +1,20 @@
 -- =============================================================================
--- Scoutline — initial schema (Phase 1)
--- Postgres 15+ / Supabase. All money is stored as integer cents.
--- Every table has row-level security enabled. Writes that change money,
--- status or verification go through SECURITY DEFINER functions that check
--- the caller's role, so a client can never set those fields directly.
+-- Scoutlane — initial schema
+-- B2B warm-introduction marketplace. Postgres 15+ / Supabase.
+--
+-- Principles
+--  * All money is integer cents. Payments are SIMULATED in ledger_entries.
+--  * Every table has row-level security (RLS) enabled.
+--  * Status, verification, fees, budgets and the ledger are never written by
+--    clients directly: SECURITY DEFINER functions check the caller's role, and
+--    guard triggers reject direct edits.
+--  * A prospect's identity (name, email, phone, LinkedIn) lives only in
+--    `prospects`. Companies can read it only after the prospect has confirmed
+--    consent. Before that they see role, company and relationship only.
+--
+-- This replaces the recruiting-era schema, which was never applied to any
+-- shared database (see MIGRATION_PLAN.md). From here on migrations are
+-- append-only.
 -- =============================================================================
 
 create extension if not exists pgcrypto;
@@ -13,28 +24,42 @@ create extension if not exists citext;
 -- Enums
 -- -----------------------------------------------------------------------------
 create type public.platform_role       as enum ('user', 'admin');
-create type public.account_type        as enum ('employer', 'scout');
-create type public.org_role            as enum ('owner', 'admin', 'recruiter', 'hiring_manager');
+create type public.account_type        as enum ('company', 'scout');
+create type public.org_role            as enum ('owner', 'admin', 'seller', 'viewer');
 create type public.verification_status as enum ('unverified', 'pending', 'verified', 'rejected', 'suspended');
-create type public.sector              as enum ('ai', 'web3', 'fintech', 'security', 'devinfra', 'enterprise');
-create type public.seniority           as enum ('junior', 'mid', 'senior', 'staff', 'principal', 'executive');
-create type public.work_mode           as enum ('remote', 'hybrid', 'onsite');
-create type public.bounty_status       as enum ('draft', 'pending_review', 'published', 'paused', 'closed', 'filled', 'rejected');
-create type public.submission_status   as enum (
-  'submitted', 'under_review', 'accepted_for_screening', 'interviewing', 'final_interview',
-  'offer_extended', 'offer_accepted', 'hired', 'guarantee_period', 'bounty_payable',
-  'bounty_paid', 'rejected', 'withdrawn'
+create type public.industry            as enum (
+  'financial_services', 'insurance', 'healthcare', 'telecommunications', 'retail', 'manufacturing',
+  'logistics', 'software', 'public_sector', 'energy', 'professional_services', 'media'
 );
-create type public.consent_status      as enum ('requested', 'granted', 'revoked', 'expired');
-create type public.identifier_kind     as enum ('email', 'linkedin', 'phone', 'github');
-create type public.dispute_kind        as enum ('attribution', 'duplicate', 'payment', 'guarantee', 'conduct', 'other');
+create type public.company_size        as enum ('1-50', '51-200', '201-500', '501-1000', '1001-5000', '5001+');
+create type public.region              as enum ('north_america', 'uk_ireland', 'europe', 'apac', 'latam', 'mena');
+create type public.persona             as enum ('c_suite', 'vp', 'director', 'manager');
+create type public.relationship_kind   as enum (
+  'former_colleague', 'current_colleague', 'former_manager_or_report', 'client', 'vendor',
+  'board_or_advisor', 'investor', 'community', 'personal'
+);
+create type public.campaign_type       as enum ('account_list', 'icp');
+create type public.campaign_status     as enum ('draft', 'pending_review', 'active', 'paused', 'closed', 'rejected');
+create type public.introduction_status as enum (
+  'proposed', 'under_review', 'approved', 'consent_confirmed', 'introduction_made',
+  'meeting_scheduled', 'meeting_completed', 'qualification_verified', 'reward_approved', 'reward_paid',
+  'rejected', 'duplicate', 'withdrawn', 'meeting_canceled', 'no_show', 'disputed'
+);
+create type public.deal_stage          as enum ('none', 'opportunity_created', 'closed_won', 'closed_lost');
+create type public.exclusion_kind      as enum ('customer', 'open_opportunity', 'do_not_contact');
+create type public.consent_status      as enum ('requested', 'granted', 'declined', 'revoked', 'expired');
+create type public.identifier_kind     as enum ('email', 'linkedin', 'phone');
+create type public.dispute_kind        as enum (
+  'attribution', 'duplicate', 'qualification', 'no_show', 'payment', 'conduct', 'fraud', 'other'
+);
 create type public.dispute_status      as enum ('open', 'under_review', 'resolved', 'dismissed');
-create type public.ledger_account      as enum ('employer_payable', 'scout_payable', 'platform_revenue');
+create type public.reward_kind         as enum ('meeting', 'deal_bonus');
+create type public.ledger_account      as enum ('company_payable', 'scout_payable', 'platform_revenue');
 create type public.ledger_status       as enum ('pending', 'approved', 'paid', 'void');
 create type public.risk_severity       as enum ('low', 'medium', 'high');
 
 -- -----------------------------------------------------------------------------
--- Shared trigger: updated_at
+-- Shared helpers
 -- -----------------------------------------------------------------------------
 create or replace function public.touch_updated_at() returns trigger
 language plpgsql as $$
@@ -43,9 +68,23 @@ begin
   return new;
 end $$;
 
--- -----------------------------------------------------------------------------
+-- "https://www.Acme.com/x" -> "acme.com". Mirrors normalizeDomain() in attribution.ts.
+create or replace function public.normalize_domain(p text) returns text
+language sql immutable as $$
+  select nullif(split_part(split_part(split_part(split_part(
+           regexp_replace(regexp_replace(lower(trim(coalesce(p, ''))), '^[a-z]+://', ''), '^www\.', ''),
+         '/', 1), '?', 1), '#', 1), ':', 1), '');
+$$;
+
+-- Platform fee on an amount. Mirrors computeSplit() in money.ts.
+create or replace function public.split_fee(p_amount bigint, p_bps integer, p_min bigint) returns bigint
+language sql immutable as $$
+  select greatest(p_min, (p_amount * p_bps) / 10000);
+$$;
+
+-- =============================================================================
 -- Identity
--- -----------------------------------------------------------------------------
+-- =============================================================================
 create table public.profiles (
   id             uuid primary key references auth.users (id) on delete cascade,
   display_name   text not null check (char_length(display_name) between 1 and 120),
@@ -59,16 +98,19 @@ create table public.profiles (
 create trigger profiles_touch before update on public.profiles
   for each row execute function public.touch_updated_at();
 
+-- Companies. Named "organizations" because a company is a team with members.
 create table public.organizations (
   id                   uuid primary key default gen_random_uuid(),
   name                 text not null check (char_length(name) between 1 and 160),
   slug                 citext not null unique check (slug ~ '^[a-z0-9-]{2,64}$'),
   website              text,
   email_domain         citext,
-  sector               public.sector,
-  headcount_band       text,
+  logo_path            text,
+  industry             public.industry,
+  company_size         public.company_size,
   headquarters         text,
   description          text check (char_length(description) <= 5000),
+  product_overview     text check (char_length(product_overview) <= 5000),
   verification_status  public.verification_status not null default 'unverified',
   verified_at          timestamptz,
   verified_by          uuid references public.profiles (id),
@@ -107,29 +149,44 @@ create table public.scout_profiles (
   headline             text check (char_length(headline) <= 160),
   bio                  text check (char_length(bio) <= 4000),
   location             text,
-  specializations      public.sector[] not null default '{}',
-  skills               text[] not null default '{}',
   linkedin_url         text,
+  -- Where the Scout's network is: used for discovery and matching.
+  network_industries   public.industry[] not null default '{}',
+  network_personas     public.persona[]  not null default '{}',
+  network_regions      public.region[]   not null default '{}',
+  expertise            text[] not null default '{}',
   verification_status  public.verification_status not null default 'unverified',
   verified_at          timestamptz,
   verified_by          uuid references public.profiles (id),
-  -- Denormalised counters maintained by triggers/functions, never by clients.
+  -- Counters maintained by privileged functions, never by clients.
   reputation_score     integer not null default 0,
-  submissions_count    integer not null default 0,
-  placements_count     integer not null default 0,
+  introductions_count  integer not null default 0,
+  meetings_count       integer not null default 0,
+  deals_count          integer not null default 0,
   created_at           timestamptz not null default now(),
   updated_at           timestamptz not null default now()
 );
 create trigger scout_profiles_touch before update on public.scout_profiles
   for each row execute function public.touch_updated_at();
 
--- -----------------------------------------------------------------------------
+create table public.scout_experience (
+  id          uuid primary key default gen_random_uuid(),
+  scout_id    uuid not null references public.scout_profiles (user_id) on delete cascade,
+  company     text not null check (char_length(company) between 1 and 160),
+  title       text not null check (char_length(title) between 1 and 160),
+  start_year  integer not null check (start_year between 1950 and 2100),
+  end_year    integer check (end_year is null or end_year >= start_year),
+  created_at  timestamptz not null default now()
+);
+create index on public.scout_experience (scout_id);
+
+-- =============================================================================
 -- Platform configuration (fees are data, not code)
--- -----------------------------------------------------------------------------
+-- =============================================================================
 create table public.fee_schedules (
   id                     uuid primary key default gen_random_uuid(),
   name                   text not null,
-  platform_fee_bps       integer not null check (platform_fee_bps between 0 and 10000), -- 2500 = 25%
+  platform_fee_bps       integer not null check (platform_fee_bps between 0 and 10000), -- 2000 = 20%
   min_platform_fee_cents bigint  not null default 0 check (min_platform_fee_cents >= 0),
   is_default             boolean not null default false,
   effective_from         timestamptz not null default now(),
@@ -145,173 +202,221 @@ create table public.platform_settings (
   updated_at  timestamptz not null default now()
 );
 
--- -----------------------------------------------------------------------------
--- Bounties
--- -----------------------------------------------------------------------------
-create table public.bounties (
+-- =============================================================================
+-- Campaigns
+-- =============================================================================
+create table public.campaigns (
   id                         uuid primary key default gen_random_uuid(),
   org_id                     uuid not null references public.organizations (id) on delete restrict,
   created_by                 uuid not null references public.profiles (id),
   title                      text not null check (char_length(title) between 4 and 140),
-  sector                     public.sector not null,
-  seniority                  public.seniority not null,
-  work_mode                  public.work_mode not null,
-  locations                  text[] not null default '{}',
-  salary_min_cents           bigint check (salary_min_cents >= 0),
-  salary_max_cents           bigint check (salary_max_cents >= salary_min_cents),
-  currency                   char(3) not null default 'USD',
   summary                    text not null check (char_length(summary) <= 600),
-  description                text not null check (char_length(description) <= 20000),
-  must_have                  text[] not null default '{}',
-  nice_to_have               text[] not null default '{}',
-  skills                     text[] not null default '{}',
-  openings                   integer not null default 1 check (openings between 1 and 50),
-  -- Economics. Snapshotted at publish time so later fee changes never alter an agreed deal.
-  bounty_amount_cents        bigint  not null check (bounty_amount_cents > 0),
+  product_overview           text not null check (char_length(product_overview) <= 8000),
+  campaign_type              public.campaign_type not null default 'icp',
+  -- Ideal customer profile
+  target_industries          public.industry[]     not null default '{}',
+  target_company_sizes       public.company_size[] not null default '{}',
+  target_regions             public.region[]       not null default '{}',
+  target_personas            public.persona[]      not null default '{}',
+  target_titles              text[] not null default '{}',
+  qualification_criteria     text[] not null default '{}',
+  disqualification_criteria  text[] not null default '{}',
+  -- Economics. Snapshotted when created and frozen at publish so later fee
+  -- changes never alter an agreed deal.
+  currency                   char(3) not null default 'USD',
+  meeting_bounty_cents       bigint  not null check (meeting_bounty_cents > 0),
+  deal_bonus_cents           bigint  check (deal_bonus_cents is null or deal_bonus_cents > 0),
   fee_schedule_id            uuid references public.fee_schedules (id),
-  platform_fee_bps           integer not null check (platform_fee_bps between 0 and 10000),
-  platform_fee_cents         bigint  not null check (platform_fee_cents >= 0),
-  scout_reward_cents         bigint  generated always as (bounty_amount_cents - platform_fee_cents) stored,
-  guarantee_days             integer not null default 90  check (guarantee_days between 0 and 365),
+  platform_fee_bps           integer not null default 0 check (platform_fee_bps between 0 and 10000),
+  meeting_fee_cents          bigint  not null default 0 check (meeting_fee_cents >= 0),
+  deal_fee_cents             bigint  check (deal_fee_cents >= 0),
+  scout_meeting_reward_cents bigint  generated always as (meeting_bounty_cents - meeting_fee_cents) stored,
+  scout_deal_reward_cents    bigint  generated always as (deal_bonus_cents - deal_fee_cents) stored,
+  max_introductions          integer not null check (max_introductions between 1 and 1000),
+  budget_cents               bigint  not null,
   ownership_window_days      integer not null default 180 check (ownership_window_days between 30 and 730),
   max_active_per_scout       integer not null default 5   check (max_active_per_scout between 1 and 50),
-  status                     public.bounty_status not null default 'draft',
+  status                     public.campaign_status not null default 'draft',
   review_note                text,
   reviewed_by                uuid references public.profiles (id),
   published_at               timestamptz,
-  closes_at                  timestamptz,
+  expires_at                 timestamptz not null,
   created_at                 timestamptz not null default now(),
   updated_at                 timestamptz not null default now(),
-  check (platform_fee_cents <= bounty_amount_cents)
+  check (meeting_fee_cents <= meeting_bounty_cents),
+  check (budget_cents >= meeting_bounty_cents)
 );
-create index on public.bounties (status, sector);
-create index on public.bounties (org_id);
-create trigger bounties_touch before update on public.bounties
+create index on public.campaigns (status);
+create index on public.campaigns (org_id);
+create trigger campaigns_touch before update on public.campaigns
   for each row execute function public.touch_updated_at();
 
-create table public.saved_bounties (
-  user_id     uuid not null references public.profiles (id) on delete cascade,
-  bounty_id   uuid not null references public.bounties (id) on delete cascade,
+-- Named target accounts for account-list campaigns. Visible to Scouts.
+create table public.campaign_target_accounts (
+  id            uuid primary key default gen_random_uuid(),
+  campaign_id   uuid not null references public.campaigns (id) on delete cascade,
+  company_name  text not null check (char_length(company_name) between 1 and 160),
+  domain        citext,
+  note          text check (char_length(note) <= 500)
+);
+create index on public.campaign_target_accounts (campaign_id);
+
+-- PRIVATE to the company: existing customers, open opportunities, do-not-contact.
+-- Scouts never read this; introductions to matching accounts are flagged.
+create table public.account_exclusions (
+  id          uuid primary key default gen_random_uuid(),
+  org_id      uuid not null references public.organizations (id) on delete cascade,
+  domain      citext not null,
+  kind        public.exclusion_kind not null,
+  note        text,
+  created_by  uuid references public.profiles (id),
   created_at  timestamptz not null default now(),
-  primary key (user_id, bounty_id)
+  unique (org_id, domain)
 );
 
--- -----------------------------------------------------------------------------
--- Candidates (PII) — owned by the scout who added them
--- -----------------------------------------------------------------------------
-create table public.candidates (
-  id                uuid primary key default gen_random_uuid(),
-  scout_id          uuid not null references public.profiles (id) on delete restrict,
-  full_name         text not null check (char_length(full_name) between 1 and 160),
-  email             citext not null,
-  phone             text,
-  linkedin_url      text,
-  github_url        text,
-  current_title     text,
-  current_company   text,
-  location          text,
-  years_experience  integer check (years_experience between 0 and 60),
-  resume_path       text,            -- object key in the private 'resumes' bucket
-  -- Set when the candidate asks for deletion: PII columns are scrubbed, row kept
-  -- only so attribution/ledger history stays consistent.
-  erased_at         timestamptz,
-  created_at        timestamptz not null default now(),
-  updated_at        timestamptz not null default now()
+create table public.saved_campaigns (
+  user_id      uuid not null references public.profiles (id) on delete cascade,
+  campaign_id  uuid not null references public.campaigns (id) on delete cascade,
+  created_at   timestamptz not null default now(),
+  primary key (user_id, campaign_id)
 );
-create index on public.candidates (scout_id);
-create trigger candidates_touch before update on public.candidates
+
+-- =============================================================================
+-- Prospects (personal data) — owned by the Scout who knows them
+-- =============================================================================
+create table public.prospects (
+  id              uuid primary key default gen_random_uuid(),
+  scout_id        uuid not null references public.profiles (id) on delete restrict,
+  full_name       text not null check (char_length(full_name) between 1 and 160),
+  email           citext not null,
+  phone           text,
+  linkedin_url    text,
+  title           text not null check (char_length(title) between 1 and 160),
+  company_name    text not null check (char_length(company_name) between 1 and 160),
+  company_domain  citext,
+  company_size    public.company_size,
+  industry        public.industry,
+  region          public.region,
+  -- Set on a deletion request: personal columns are scrubbed; the row stays so
+  -- attribution and ledger history remain consistent.
+  erased_at       timestamptz,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now()
+);
+create index on public.prospects (scout_id);
+create trigger prospects_touch before update on public.prospects
   for each row execute function public.touch_updated_at();
 
--- Normalised, hashed identifiers used for duplicate detection across scouts.
--- Lets the platform say "this person is already submitted" without revealing
--- one scout's candidate data to another.
-create table public.candidate_identifiers (
-  candidate_id  uuid not null references public.candidates (id) on delete cascade,
-  kind          public.identifier_kind not null,
-  value_hash    text not null,          -- hex sha256 of normalised value + server pepper
-  primary key (candidate_id, kind)
+-- Keyed hashes of normalised identifiers, for duplicate detection across Scouts
+-- without revealing one Scout's contacts to another.
+create table public.prospect_identifiers (
+  prospect_id  uuid not null references public.prospects (id) on delete cascade,
+  kind         public.identifier_kind not null,
+  value_hash   text not null,
+  primary key (prospect_id, kind)
 );
-create index on public.candidate_identifiers (value_hash);
+create index on public.prospect_identifiers (value_hash);
 
-create table public.candidate_consents (
+-- Double opt-in: the prospect's own confirmation, recorded with evidence.
+create table public.prospect_consents (
   id                    uuid primary key default gen_random_uuid(),
-  candidate_id          uuid not null references public.candidates (id) on delete cascade,
+  prospect_id           uuid not null references public.prospects (id) on delete cascade,
   org_id                uuid not null references public.organizations (id),
-  bounty_id             uuid references public.bounties (id),
   status                public.consent_status not null default 'requested',
-  token_hash            text unique,            -- for the candidate's confirmation link
-  consent_text_version  text not null,          -- which wording the candidate agreed to
+  token_hash            text unique,            -- for the prospect's confirmation link
+  consent_text_version  text not null,
+  -- The prospect confirms they know the Scout in this way.
+  relationship_confirmed boolean,
   requested_at          timestamptz not null default now(),
-  granted_at            timestamptz,
-  revoked_at            timestamptz,
+  responded_at          timestamptz,
   expires_at            timestamptz not null default now() + interval '14 days',
-  evidence              jsonb not null default '{}'  -- ip, user agent, method
+  evidence              jsonb not null default '{}'
 );
-create index on public.candidate_consents (candidate_id);
+create index on public.prospect_consents (prospect_id);
 
 create table public.data_requests (
-  id            uuid primary key default gen_random_uuid(),
-  candidate_id  uuid references public.candidates (id) on delete set null,
-  kind          text not null check (kind in ('access', 'deletion', 'consent_withdrawal')),
-  requester_email citext not null,
-  status        text not null default 'open' check (status in ('open', 'completed', 'rejected')),
-  handled_by    uuid references public.profiles (id),
-  handled_at    timestamptz,
-  created_at    timestamptz not null default now()
+  id               uuid primary key default gen_random_uuid(),
+  prospect_id      uuid references public.prospects (id) on delete set null,
+  kind             text not null check (kind in ('access', 'deletion', 'consent_withdrawal')),
+  requester_email  citext not null,
+  status           text not null default 'open' check (status in ('open', 'completed', 'rejected')),
+  handled_by       uuid references public.profiles (id),
+  handled_at       timestamptz,
+  created_at       timestamptz not null default now()
 );
 
--- -----------------------------------------------------------------------------
--- Submissions and lifecycle
--- -----------------------------------------------------------------------------
-create table public.submissions (
-  id                     uuid primary key default gen_random_uuid(),
-  bounty_id              uuid not null references public.bounties (id) on delete restrict,
-  org_id                 uuid not null references public.organizations (id),  -- denormalised for RLS
-  candidate_id           uuid not null references public.candidates (id) on delete restrict,
-  scout_id               uuid not null references public.profiles (id),
-  consent_id             uuid references public.candidate_consents (id),
-  status                 public.submission_status not null default 'submitted',
-  pitch                  text not null check (char_length(pitch) between 40 and 4000),
-  -- Attribution
-  ownership_expires_at   timestamptz not null,
-  duplicate_of           uuid references public.submissions (id),
-  is_flagged_duplicate   boolean not null default false,
+-- =============================================================================
+-- Introductions and lifecycle
+-- =============================================================================
+create table public.introductions (
+  id                       uuid primary key default gen_random_uuid(),
+  campaign_id              uuid not null references public.campaigns (id) on delete restrict,
+  org_id                   uuid not null references public.organizations (id),   -- denormalised for RLS
+  prospect_id              uuid not null references public.prospects (id) on delete restrict,
+  scout_id                 uuid not null references public.profiles (id),
+  consent_id               uuid references public.prospect_consents (id),
+  status                   public.introduction_status not null default 'proposed',
+  deal_stage               public.deal_stage not null default 'none',
+  -- What the company sees before consent (copied from the prospect by trigger).
+  prospect_title           text not null,
+  prospect_company         text not null,
+  prospect_company_domain  citext,
+  prospect_company_size    public.company_size,
+  prospect_industry        public.industry,
+  -- The Scout's case for the introduction.
+  relationship             public.relationship_kind not null,
+  relationship_years       integer not null check (relationship_years between 0 and 60),
+  relationship_context     text not null check (char_length(relationship_context) between 40 and 2000),
+  relevance_note           text not null check (char_length(relevance_note) between 40 and 4000),
+  has_conflict             boolean not null default false,
+  conflict_details         text check (char_length(conflict_details) <= 2000),
+  attested_at              timestamptz not null default now(),
+  -- Integrity (set by the server, never the client)
+  ownership_expires_at     timestamptz not null,
+  duplicate_of             uuid references public.introductions (id),
+  is_flagged_duplicate     boolean not null default false,
+  exclusion_match          boolean not null default false,
   -- Outcome
-  rejection_reason       text,
-  hired_at               timestamptz,
-  start_date             date,
-  guarantee_ends_at      date,
-  submitted_at           timestamptz not null default now(),
-  updated_at             timestamptz not null default now(),
-  unique (bounty_id, candidate_id)
+  rejection_reason         text,
+  meeting_at               timestamptz,
+  meeting_completed_at     timestamptz,
+  qualified_at             timestamptz,
+  deal_closed_at           timestamptz,
+  proposed_at              timestamptz not null default now(),
+  updated_at               timestamptz not null default now(),
+  unique (campaign_id, prospect_id),
+  check (not has_conflict or coalesce(char_length(conflict_details), 0) >= 10)
 );
-create index on public.submissions (scout_id, status);
-create index on public.submissions (org_id, status);
-create index on public.submissions (bounty_id, status);
-create trigger submissions_touch before update on public.submissions
+create index on public.introductions (scout_id, status);
+create index on public.introductions (org_id, status);
+create index on public.introductions (campaign_id, status);
+create trigger introductions_touch before update on public.introductions
   for each row execute function public.touch_updated_at();
 
-create table public.submission_events (
-  id             bigint generated always as identity primary key,
-  submission_id  uuid not null references public.submissions (id) on delete cascade,
-  from_status    public.submission_status,
-  to_status      public.submission_status not null,
-  actor_id       uuid references public.profiles (id),
-  note           text,
-  created_at     timestamptz not null default now()
+create table public.introduction_events (
+  id               bigint generated always as identity primary key,
+  introduction_id  uuid not null references public.introductions (id) on delete cascade,
+  from_status      public.introduction_status,
+  to_status        public.introduction_status,
+  from_deal_stage  public.deal_stage,
+  to_deal_stage    public.deal_stage,
+  actor_id         uuid references public.profiles (id),
+  actor_kind       text not null,
+  note             text,
+  created_at       timestamptz not null default now()
 );
-create index on public.submission_events (submission_id, created_at);
+create index on public.introduction_events (introduction_id, created_at);
 
--- -----------------------------------------------------------------------------
--- Messaging, notifications, disputes, reputation
--- -----------------------------------------------------------------------------
+-- =============================================================================
+-- Messaging, notifications, disputes, reputation, risk
+-- =============================================================================
 create table public.message_threads (
-  id             uuid primary key default gen_random_uuid(),
-  org_id         uuid not null references public.organizations (id),
-  scout_id       uuid not null references public.profiles (id),
-  bounty_id      uuid references public.bounties (id),
-  submission_id  uuid references public.submissions (id),
-  created_at     timestamptz not null default now()
+  id               uuid primary key default gen_random_uuid(),
+  org_id           uuid not null references public.organizations (id),
+  scout_id         uuid not null references public.profiles (id),
+  campaign_id      uuid references public.campaigns (id),
+  introduction_id  uuid references public.introductions (id),
+  created_at       timestamptz not null default now()
 );
 
 create table public.messages (
@@ -333,26 +438,27 @@ create table public.notifications (
 );
 create index on public.notifications (user_id, read_at);
 
+-- Disputes and fraud reports. Any party to an introduction can open one.
 create table public.disputes (
-  id             uuid primary key default gen_random_uuid(),
-  submission_id  uuid not null references public.submissions (id),
-  raised_by      uuid not null references public.profiles (id),
-  kind           public.dispute_kind not null,
-  status         public.dispute_status not null default 'open',
-  description    text not null check (char_length(description) between 20 and 8000),
-  resolution     text,
-  resolved_by    uuid references public.profiles (id),
-  resolved_at    timestamptz,
-  created_at     timestamptz not null default now()
+  id               uuid primary key default gen_random_uuid(),
+  introduction_id  uuid references public.introductions (id),
+  raised_by        uuid not null references public.profiles (id),
+  kind             public.dispute_kind not null,
+  status           public.dispute_status not null default 'open',
+  description      text not null check (char_length(description) between 20 and 8000),
+  resolution       text,
+  resolved_by      uuid references public.profiles (id),
+  resolved_at      timestamptz,
+  created_at       timestamptz not null default now()
 );
 
 create table public.reputation_events (
-  id             bigint generated always as identity primary key,
-  scout_id       uuid not null references public.profiles (id),
-  submission_id  uuid references public.submissions (id),
-  kind           text not null,
-  points         integer not null,
-  created_at     timestamptz not null default now()
+  id               bigint generated always as identity primary key,
+  scout_id         uuid not null references public.profiles (id),
+  introduction_id  uuid references public.introductions (id),
+  kind             text not null,
+  points           integer not null,
+  created_at       timestamptz not null default now()
 );
 
 create table public.risk_flags (
@@ -366,32 +472,34 @@ create table public.risk_flags (
   created_at   timestamptz not null default now()
 );
 
--- -----------------------------------------------------------------------------
+-- =============================================================================
 -- Simulated payment ledger (no real money moves until Stripe Connect is approved)
--- Append-only. Each placement produces three balanced lines.
--- -----------------------------------------------------------------------------
+-- Each payable event produces three lines that sum to zero.
+-- =============================================================================
 create table public.ledger_entries (
-  id             bigint generated always as identity primary key,
-  submission_id  uuid not null references public.submissions (id),
-  org_id         uuid not null references public.organizations (id),
-  scout_id       uuid references public.profiles (id),
-  account        public.ledger_account not null,
-  amount_cents   bigint not null,          -- employer_payable is negative; the three lines sum to zero
-  currency       char(3) not null default 'USD',
-  status         public.ledger_status not null default 'pending',
-  memo           text,
-  approved_by    uuid references public.profiles (id),
-  approved_at    timestamptz,
-  paid_at        timestamptz,
-  external_ref   text,                     -- future Stripe transfer id
-  created_at     timestamptz not null default now()
+  id               bigint generated always as identity primary key,
+  introduction_id  uuid not null references public.introductions (id),
+  org_id           uuid not null references public.organizations (id),
+  scout_id         uuid references public.profiles (id),
+  kind             public.reward_kind not null,
+  account          public.ledger_account not null,
+  amount_cents     bigint not null,          -- company_payable is negative
+  currency         char(3) not null default 'USD',
+  status           public.ledger_status not null default 'pending',
+  memo             text,
+  approved_by      uuid references public.profiles (id),
+  approved_at      timestamptz,
+  paid_at          timestamptz,
+  external_ref     text,                     -- future Stripe transfer id
+  created_at       timestamptz not null default now()
 );
 create index on public.ledger_entries (scout_id, status);
 create index on public.ledger_entries (org_id, status);
+create unique index ledger_one_event on public.ledger_entries (introduction_id, kind, account);
 
--- -----------------------------------------------------------------------------
+-- =============================================================================
 -- Audit log (append-only; no UPDATE/DELETE policy exists for anyone)
--- -----------------------------------------------------------------------------
+-- =============================================================================
 create table public.audit_logs (
   id           bigint generated always as identity primary key,
   actor_id     uuid references public.profiles (id),
@@ -407,7 +515,7 @@ create index on public.audit_logs (created_at desc);
 
 -- =============================================================================
 -- Authorisation helpers
--- SECURITY DEFINER so they can read membership tables without recursive RLS.
+-- SECURITY DEFINER so policies can check other tables without recursive RLS.
 -- =============================================================================
 create or replace function public.is_admin() returns boolean
 language sql stable security definer set search_path = public as $$
@@ -424,24 +532,32 @@ language sql stable security definer set search_path = public as $$
   );
 $$;
 
--- Cross-table checks used by policies. Wrapping them in SECURITY DEFINER
--- functions prevents policies on candidates/submissions from recursing.
-create or replace function public.owns_candidate(p_candidate uuid) returns boolean
+create or replace function public.campaign_org(p_campaign uuid) returns uuid
 language sql stable security definer set search_path = public as $$
-  select exists (select 1 from candidates where id = p_candidate and scout_id = auth.uid());
+  select org_id from campaigns where id = p_campaign;
 $$;
 
-create or replace function public.consent_granted(p_consent uuid) returns boolean
+create or replace function public.owns_prospect(p_prospect uuid) returns boolean
 language sql stable security definer set search_path = public as $$
-  select exists (select 1 from candidate_consents where id = p_consent and status = 'granted');
+  select exists (select 1 from prospects where id = p_prospect and scout_id = auth.uid());
 $$;
 
-create or replace function public.employer_can_view_candidate(p_candidate uuid) returns boolean
+-- A company member may read a prospect's identity only after that prospect has
+-- confirmed consent for that company.
+create or replace function public.company_can_view_prospect(p_prospect uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (
-    select 1 from submissions s
-    join candidate_consents c on c.id = s.consent_id
-    where s.candidate_id = p_candidate and c.status = 'granted' and public.is_org_member(s.org_id)
+    select 1 from introductions i
+    join prospect_consents c on c.id = i.consent_id
+    where i.prospect_id = p_prospect and c.status = 'granted' and public.is_org_member(i.org_id)
+  );
+$$;
+
+create or replace function public.is_party_to_introduction(p_intro uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from introductions i
+    where i.id = p_intro and (i.scout_id = auth.uid() or public.is_org_member(i.org_id))
   );
 $$;
 
@@ -453,103 +569,20 @@ language sql security definer set search_path = public as $$
   values (auth.uid(), p_action, p_entity_type, p_entity_id, p_org, coalesce(p_meta, '{}'));
 $$;
 
--- =============================================================================
--- Guard triggers: block clients from changing privileged columns directly.
--- Privileged functions set `app.privileged = on` for their transaction.
--- =============================================================================
 create or replace function public.is_privileged_context() returns boolean
 language sql stable as $$
   select coalesce(current_setting('app.privileged', true), '') = 'on'
       or coalesce(auth.role(), '') = 'service_role';
 $$;
 
-create or replace function public.guard_bounty_update() returns trigger
-language plpgsql as $$
-begin
-  if public.is_privileged_context() or public.is_admin() then
-    return new;
-  end if;
-  -- Employers may move draft <-> pending_review, and published <-> paused / closed.
-  if new.status is distinct from old.status and not (
-       (old.status = 'draft'          and new.status = 'pending_review')
-    or (old.status = 'pending_review' and new.status = 'draft')
-    or (old.status = 'rejected'       and new.status = 'draft')
-    or (old.status = 'published'      and new.status in ('paused', 'closed'))
-    or (old.status = 'paused'         and new.status in ('published', 'closed'))
-  ) then
-    raise exception 'bounty status change % -> % requires an administrator', old.status, new.status;
-  end if;
-  -- Economics are frozen once a bounty has been published.
-  if old.published_at is not null and (
-       new.bounty_amount_cents is distinct from old.bounty_amount_cents
-    or new.platform_fee_bps    is distinct from old.platform_fee_bps
-    or new.platform_fee_cents  is distinct from old.platform_fee_cents
-    or new.guarantee_days      is distinct from old.guarantee_days
-    or new.ownership_window_days is distinct from old.ownership_window_days
-  ) then
-    raise exception 'bounty economics are locked after publication';
-  end if;
-  if new.org_id is distinct from old.org_id
-     or new.published_at is distinct from old.published_at
-     or new.reviewed_by is distinct from old.reviewed_by then
-    raise exception 'protected bounty field';
-  end if;
-  return new;
-end $$;
-create trigger bounties_guard before update on public.bounties
-  for each row execute function public.guard_bounty_update();
-
--- New bounties always start as drafts and take the platform's current fee.
-create or replace function public.prepare_new_bounty() returns trigger
-language plpgsql security definer set search_path = public as $$
-declare
-  fs fee_schedules%rowtype;
-begin
-  if not public.is_privileged_context() then
-    new.status := 'draft';
-    new.published_at := null;
-    new.reviewed_by := null;
-  end if;
-  select * into fs from fee_schedules where is_default limit 1;
-  if fs.id is null then
-    raise exception 'no default fee schedule configured';
-  end if;
-  new.fee_schedule_id := fs.id;
-  new.platform_fee_bps := fs.platform_fee_bps;
-  new.platform_fee_cents := greatest(fs.min_platform_fee_cents,
-                                     (new.bounty_amount_cents * fs.platform_fee_bps) / 10000);
-  if new.platform_fee_cents > new.bounty_amount_cents then
-    raise exception 'bounty amount is below the minimum platform fee';
-  end if;
-  return new;
-end $$;
-create trigger bounties_prepare before insert on public.bounties
-  for each row execute function public.prepare_new_bounty();
-
--- Recompute the fee when a draft's amount changes.
-create or replace function public.reprice_draft_bounty() returns trigger
-language plpgsql security definer set search_path = public as $$
-declare
-  fs fee_schedules%rowtype;
-begin
-  if new.published_at is null and new.bounty_amount_cents is distinct from old.bounty_amount_cents then
-    select * into fs from fee_schedules where is_default limit 1;
-    new.fee_schedule_id := fs.id;
-    new.platform_fee_bps := fs.platform_fee_bps;
-    new.platform_fee_cents := greatest(fs.min_platform_fee_cents,
-                                       (new.bounty_amount_cents * fs.platform_fee_bps) / 10000);
-  end if;
-  return new;
-end $$;
-create trigger bounties_reprice before update on public.bounties
-  for each row execute function public.reprice_draft_bounty();
-
+-- =============================================================================
+-- Guard triggers: block clients from changing privileged columns directly.
+-- Privileged functions set `app.privileged = on` for their transaction.
+-- =============================================================================
 create or replace function public.guard_profile_update() returns trigger
 language plpgsql as $$
 begin
-  if public.is_privileged_context() or public.is_admin() then
-    return new;
-  end if;
+  if public.is_privileged_context() or public.is_admin() then return new; end if;
   if new.platform_role is distinct from old.platform_role
      or new.account_type is distinct from old.account_type then
     raise exception 'protected profile field';
@@ -562,9 +595,7 @@ create trigger profiles_guard before update on public.profiles
 create or replace function public.guard_verification_fields() returns trigger
 language plpgsql as $$
 begin
-  if public.is_privileged_context() or public.is_admin() then
-    return new;
-  end if;
+  if public.is_privileged_context() or public.is_admin() then return new; end if;
   if tg_op = 'INSERT' then
     new.verification_status := 'unverified';
     new.verified_at := null;
@@ -584,20 +615,19 @@ create trigger organizations_guard before insert or update on public.organizatio
 create or replace function public.guard_scout_profile() returns trigger
 language plpgsql as $$
 begin
-  if public.is_privileged_context() or public.is_admin() then
-    return new;
-  end if;
+  if public.is_privileged_context() or public.is_admin() then return new; end if;
   if tg_op = 'INSERT' then
     new.verification_status := 'unverified';
     new.verified_at := null; new.verified_by := null;
-    new.reputation_score := 0; new.submissions_count := 0; new.placements_count := 0;
+    new.reputation_score := 0; new.introductions_count := 0;
+    new.meetings_count := 0; new.deals_count := 0;
     return new;
   end if;
-  if new.verification_status is distinct from old.verification_status
-     or new.verified_at is distinct from old.verified_at
-     or new.reputation_score is distinct from old.reputation_score
-     or new.submissions_count is distinct from old.submissions_count
-     or new.placements_count is distinct from old.placements_count then
+  if (new.verification_status, new.verified_at, new.reputation_score,
+      new.introductions_count, new.meetings_count, new.deals_count)
+     is distinct from
+     (old.verification_status, old.verified_at, old.reputation_score,
+      old.introductions_count, old.meetings_count, old.deals_count) then
     raise exception 'protected scout profile field';
   end if;
   return new;
@@ -605,226 +635,513 @@ end $$;
 create trigger scout_profiles_guard before insert or update on public.scout_profiles
   for each row execute function public.guard_scout_profile();
 
+-- New campaigns start as drafts and take the platform's current fee.
+create or replace function public.prepare_new_campaign() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare fs fee_schedules%rowtype;
+begin
+  if not public.is_privileged_context() then
+    new.status := 'draft';
+    new.published_at := null;
+    new.reviewed_by := null;
+  end if;
+  select * into fs from fee_schedules where is_default limit 1;
+  if fs.id is null then raise exception 'no default fee schedule configured'; end if;
+  new.fee_schedule_id   := fs.id;
+  new.platform_fee_bps  := fs.platform_fee_bps;
+  new.meeting_fee_cents := public.split_fee(new.meeting_bounty_cents, fs.platform_fee_bps, fs.min_platform_fee_cents);
+  new.deal_fee_cents    := case when new.deal_bonus_cents is null then null
+                                else public.split_fee(new.deal_bonus_cents, fs.platform_fee_bps, fs.min_platform_fee_cents) end;
+  if new.meeting_fee_cents > new.meeting_bounty_cents then
+    raise exception 'meeting bounty is below the minimum platform fee';
+  end if;
+  return new;
+end $$;
+create trigger campaigns_prepare before insert on public.campaigns
+  for each row execute function public.prepare_new_campaign();
+
+create or replace function public.guard_campaign_update() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare fs fee_schedules%rowtype;
+begin
+  if public.is_privileged_context() or public.is_admin() then return new; end if;
+  -- Companies may move draft <-> review, and active <-> paused / closed.
+  if new.status is distinct from old.status and not (
+       (old.status = 'draft'          and new.status = 'pending_review')
+    or (old.status = 'pending_review' and new.status = 'draft')
+    or (old.status = 'rejected'       and new.status = 'draft')
+    or (old.status = 'active'         and new.status in ('paused', 'closed'))
+    or (old.status = 'paused'         and new.status in ('active', 'closed'))
+  ) then
+    raise exception 'campaign status change % -> % requires an administrator', old.status, new.status;
+  end if;
+  if new.org_id is distinct from old.org_id
+     or new.published_at is distinct from old.published_at
+     or new.reviewed_by is distinct from old.reviewed_by
+     or new.fee_schedule_id is distinct from old.fee_schedule_id then
+    raise exception 'protected campaign field';
+  end if;
+  if old.published_at is not null then
+    -- Economics are frozen once published; budget and cap can only grow.
+    if (new.meeting_bounty_cents, new.deal_bonus_cents, new.platform_fee_bps, new.meeting_fee_cents,
+        new.deal_fee_cents, new.ownership_window_days)
+       is distinct from
+       (old.meeting_bounty_cents, old.deal_bonus_cents, old.platform_fee_bps, old.meeting_fee_cents,
+        old.deal_fee_cents, old.ownership_window_days) then
+      raise exception 'campaign rewards are locked after publication';
+    end if;
+    if new.budget_cents < old.budget_cents or new.max_introductions < old.max_introductions then
+      raise exception 'budget and introduction cap can only be increased after publication';
+    end if;
+  else
+    -- Drafts are repriced from the current default fee schedule.
+    select * into fs from fee_schedules where is_default limit 1;
+    new.fee_schedule_id   := fs.id;
+    new.platform_fee_bps  := fs.platform_fee_bps;
+    new.meeting_fee_cents := public.split_fee(new.meeting_bounty_cents, fs.platform_fee_bps, fs.min_platform_fee_cents);
+    new.deal_fee_cents    := case when new.deal_bonus_cents is null then null
+                                  else public.split_fee(new.deal_bonus_cents, fs.platform_fee_bps, fs.min_platform_fee_cents) end;
+  end if;
+  return new;
+end $$;
+create trigger campaigns_guard before update on public.campaigns
+  for each row execute function public.guard_campaign_update();
+
 -- =============================================================================
--- Submission lifecycle — the ONLY way to change a submission's status.
--- Mirrors src/lib/domain/submission-status.ts (keep both in sync; tests cover the TS side).
+-- Introduction lifecycle — the ONLY way to change an introduction's status.
+-- Mirrors src/lib/domain/introduction-status.ts; a test compares every pair.
 -- =============================================================================
-create or replace function public.submission_transition_allowed(
-  p_from public.submission_status, p_to public.submission_status, p_actor text
+create or replace function public.company_transition_allowed(
+  p_from public.introduction_status, p_to public.introduction_status
+) returns boolean
+language sql immutable as $$
+  select (p_from::text, p_to::text) in (
+      ('proposed','under_review'), ('proposed','approved'), ('proposed','rejected'), ('proposed','duplicate'),
+      ('under_review','approved'), ('under_review','rejected'), ('under_review','duplicate'),
+      ('introduction_made','meeting_scheduled'),
+      ('meeting_scheduled','meeting_completed'), ('meeting_scheduled','meeting_canceled'), ('meeting_scheduled','no_show'),
+      ('meeting_canceled','meeting_scheduled'),
+      ('meeting_completed','rejected'),
+      ('qualification_verified','disputed'), ('reward_approved','disputed')
+  );
+$$;
+
+create or replace function public.introduction_transition_allowed(
+  p_from public.introduction_status, p_to public.introduction_status, p_actor text
 ) returns boolean
 language sql immutable as $$
   select case
-    when p_actor = 'admin' then (p_from, p_to) in (
-      ('guarantee_period','bounty_payable'), ('bounty_payable','bounty_paid'),
-      ('guarantee_period','rejected'), ('hired','guarantee_period')
-    ) or (p_to = 'rejected' and p_from not in ('bounty_payable','bounty_paid','rejected','withdrawn'))
-    when p_actor = 'employer' then (p_from, p_to) in (
-      ('submitted','under_review'), ('submitted','rejected'),
-      ('under_review','accepted_for_screening'), ('under_review','rejected'),
-      ('accepted_for_screening','interviewing'), ('accepted_for_screening','rejected'),
-      ('interviewing','final_interview'), ('interviewing','offer_extended'), ('interviewing','rejected'),
-      ('final_interview','offer_extended'), ('final_interview','rejected'),
-      ('offer_extended','offer_accepted'), ('offer_extended','rejected'),
-      ('offer_accepted','hired'), ('offer_accepted','rejected'),
-      ('hired','guarantee_period')
+    when p_actor = 'company' then public.company_transition_allowed(p_from, p_to)
+    when p_actor = 'scout' then (p_from::text, p_to::text) in (
+      ('proposed','withdrawn'), ('under_review','withdrawn'), ('approved','withdrawn'),
+      ('consent_confirmed','introduction_made'), ('consent_confirmed','withdrawn'),
+      ('introduction_made','meeting_scheduled'), ('introduction_made','withdrawn'),
+      ('meeting_scheduled','meeting_canceled'), ('meeting_scheduled','withdrawn'),
+      ('meeting_canceled','meeting_scheduled'), ('meeting_canceled','withdrawn'),
+      ('rejected','disputed'), ('duplicate','disputed'), ('no_show','disputed')
     )
-    when p_actor = 'scout' then p_to = 'withdrawn' and p_from in (
-      'submitted','under_review','accepted_for_screening','interviewing','final_interview','offer_extended'
+    when p_actor = 'system' then (p_from::text, p_to::text) in (
+      ('approved','consent_confirmed'), ('approved','withdrawn')
     )
+    when p_actor = 'admin' then
+      public.company_transition_allowed(p_from, p_to)
+      or (p_from::text, p_to::text) in (
+        ('meeting_completed','qualification_verified'),
+        ('qualification_verified','reward_approved'),
+        ('reward_approved','reward_paid'),
+        ('disputed','meeting_completed'), ('disputed','qualification_verified'),
+        ('disputed','rejected'), ('disputed','duplicate')
+      )
+      or (p_to = 'rejected' and p_from not in ('reward_approved','reward_paid','rejected','duplicate','withdrawn'))
     else false
   end;
 $$;
 
-create or replace function public.transition_submission(
-  p_submission uuid, p_to public.submission_status, p_note text default null,
-  p_start_date date default null
-) returns public.submissions
+create or replace function public.deal_transition_allowed(
+  p_status public.introduction_status, p_from public.deal_stage, p_to public.deal_stage, p_actor text
+) returns boolean
+language sql immutable as $$
+  select p_actor in ('company', 'admin')
+     and p_status in ('meeting_completed','qualification_verified','reward_approved','reward_paid')
+     and (p_from::text, p_to::text) in (
+       ('none','opportunity_created'),
+       ('opportunity_created','closed_won'), ('opportunity_created','closed_lost')
+     );
+$$;
+
+-- Approved-or-later introductions that hold a slot in the campaign budget.
+create or replace function public.campaign_committed_count(p_campaign uuid, p_except uuid default null)
+returns integer
+language sql stable security definer set search_path = public as $$
+  select count(*)::integer from introductions
+   where campaign_id = p_campaign
+     and (p_except is null or id <> p_except)
+     and status in ('approved','consent_confirmed','introduction_made','meeting_scheduled','meeting_canceled',
+                    'meeting_completed','qualification_verified','reward_approved','reward_paid','disputed');
+$$;
+
+create or replace function public.campaign_has_capacity(p_campaign uuid, p_except uuid default null)
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select c.max_introductions > public.campaign_committed_count(c.id, p_except)
+     and (public.campaign_committed_count(c.id, p_except) + 1) * c.meeting_bounty_cents <= c.budget_cents
+    from campaigns c where c.id = p_campaign;
+$$;
+
+create or replace function public.transition_introduction(
+  p_intro uuid, p_to public.introduction_status, p_note text default null,
+  p_meeting_at timestamptz default null
+) returns public.introductions
 language plpgsql security definer set search_path = public as $$
 declare
-  s  submissions%rowtype;
-  b  bounties%rowtype;
-  actor text;
-  v_from public.submission_status;
+  i       introductions%rowtype;
+  c       campaigns%rowtype;
+  actor   text;
+  v_from  public.introduction_status;
+  v_consent uuid;
 begin
-  select * into s from submissions where id = p_submission for update;
-  if not found then raise exception 'submission not found'; end if;
-  select * into b from bounties where id = s.bounty_id;
-  v_from := s.status;
+  select * into i from introductions where id = p_intro for update;
+  if not found then raise exception 'introduction not found'; end if;
+  select * into c from campaigns where id = i.campaign_id;
+  v_from := i.status;
 
   if public.is_admin() then
     actor := 'admin';
-  elsif public.is_org_member(s.org_id, array['owner','admin','recruiter','hiring_manager']::org_role[]) then
-    actor := 'employer';
-  elsif s.scout_id = auth.uid() then
+  elsif public.is_org_member(i.org_id, array['owner','admin','seller']::org_role[]) then
+    actor := 'company';
+  elsif i.scout_id = auth.uid() then
     actor := 'scout';
   else
     raise exception 'not authorised';
   end if;
 
-  -- Admins may also perform any employer transition (e.g. on behalf of a customer).
-  if not (public.submission_transition_allowed(s.status, p_to, actor)
-          or (actor = 'admin' and public.submission_transition_allowed(s.status, p_to, 'employer'))) then
-    raise exception 'transition % -> % not allowed for %', s.status, p_to, actor;
+  if not public.introduction_transition_allowed(i.status, p_to, actor) then
+    raise exception 'transition % -> % not allowed for %', i.status, p_to, actor;
   end if;
-  if p_to = 'rejected' and coalesce(trim(p_note), '') = '' then
-    raise exception 'a reason is required when rejecting';
+  if p_to in ('rejected','duplicate','disputed') and coalesce(trim(p_note), '') = '' then
+    raise exception 'a reason is required';
+  end if;
+  if p_to = 'approved' and not public.campaign_has_capacity(c.id, i.id) then
+    raise exception 'campaign budget or introduction cap reached';
+  end if;
+  if p_to = 'meeting_scheduled' and p_meeting_at is null then
+    raise exception 'a meeting time is required';
   end if;
 
   perform set_config('app.privileged', 'on', true);
 
-  update submissions set
-    status            = p_to,
-    rejection_reason  = case when p_to = 'rejected' then p_note else rejection_reason end,
-    hired_at          = case when p_to = 'hired' then now() else hired_at end,
-    start_date        = case when p_to = 'hired' then coalesce(p_start_date, current_date) else start_date end,
-    guarantee_ends_at = case when p_to = 'hired'
-                             then coalesce(p_start_date, current_date) + b.guarantee_days
-                             else guarantee_ends_at end
-  where id = s.id
-  returning * into s;
-
-  insert into submission_events (submission_id, from_status, to_status, actor_id, note)
-  values (s.id, v_from, p_to, auth.uid(), p_note);
-
-  -- Hire creates the simulated obligation in the ledger (pending until admin approval).
-  if p_to = 'hired' then
-    insert into ledger_entries (submission_id, org_id, scout_id, account, amount_cents, memo) values
-      (s.id, s.org_id, null,       'employer_payable', -b.bounty_amount_cents, 'Bounty obligation'),
-      (s.id, s.org_id, s.scout_id, 'scout_payable',     b.scout_reward_cents,  'Scout reward'),
-      (s.id, s.org_id, null,       'platform_revenue',  b.platform_fee_cents,  'Platform fee');
-    update scout_profiles set placements_count = placements_count + 1 where user_id = s.scout_id;
-    insert into reputation_events (scout_id, submission_id, kind, points) values (s.scout_id, s.id, 'placement', 100);
-  elsif p_to = 'bounty_payable' then
-    update ledger_entries set status = 'approved', approved_by = auth.uid(), approved_at = now()
-      where submission_id = s.id and status = 'pending';
-  elsif p_to = 'bounty_paid' then
-    update ledger_entries set status = 'paid', paid_at = now()
-      where submission_id = s.id and status = 'approved';
-  elsif p_to = 'rejected' and s.hired_at is not null then
-    -- Candidate left during guarantee: void the unpaid obligation.
-    update ledger_entries set status = 'void' where submission_id = s.id and status in ('pending','approved');
-  elsif p_to = 'accepted_for_screening' then
-    insert into reputation_events (scout_id, submission_id, kind, points) values (s.scout_id, s.id, 'accepted', 5);
+  -- Company approval opens the prospect's consent request (double opt-in step 2).
+  if p_to = 'approved' then
+    insert into prospect_consents (prospect_id, org_id, consent_text_version)
+    values (i.prospect_id, i.org_id,
+            coalesce((select value #>> '{}' from platform_settings where key = 'consent_text_version'), 'v1'))
+    returning id into v_consent;
+    i.consent_id := v_consent;
   end if;
 
-  perform write_audit('submission.' || p_to, 'submission', s.id::text, s.org_id,
-                      jsonb_build_object('note', p_note));
-  return s;
+  update introductions set
+    status               = p_to,
+    consent_id           = i.consent_id,
+    rejection_reason     = case when p_to in ('rejected','duplicate') then p_note else rejection_reason end,
+    meeting_at           = case when p_to = 'meeting_scheduled' then p_meeting_at else meeting_at end,
+    meeting_completed_at = case when p_to = 'meeting_completed' then now() else meeting_completed_at end,
+    qualified_at         = case when p_to = 'qualification_verified' then now() else qualified_at end
+  where id = i.id
+  returning * into i;
+
+  insert into introduction_events (introduction_id, from_status, to_status, actor_id, actor_kind, note)
+  values (i.id, v_from, p_to, auth.uid(), actor, p_note);
+
+  -- Money is created only once the meeting is verified (never for contact details).
+  if p_to = 'qualification_verified' then
+    insert into ledger_entries (introduction_id, org_id, scout_id, kind, account, amount_cents, memo) values
+      (i.id, i.org_id, null,       'meeting', 'company_payable',  -c.meeting_bounty_cents,      'Qualified meeting'),
+      (i.id, i.org_id, i.scout_id, 'meeting', 'scout_payable',     c.scout_meeting_reward_cents, 'Scout meeting reward'),
+      (i.id, i.org_id, null,       'meeting', 'platform_revenue',  c.meeting_fee_cents,          'Platform fee')
+    on conflict (introduction_id, kind, account) do update set status = 'pending';
+  end if;
+  -- Count the meeting once, even if it is re-verified after a dispute.
+  if p_to = 'qualification_verified' and not exists (
+       select 1 from reputation_events where introduction_id = i.id and kind = 'qualified_meeting') then
+    update scout_profiles set meetings_count = meetings_count + 1,
+                              reputation_score = reputation_score + 50 where user_id = i.scout_id;
+    insert into reputation_events (scout_id, introduction_id, kind, points) values (i.scout_id, i.id, 'qualified_meeting', 50);
+  end if;
+  if p_to = 'reward_approved' then
+    update ledger_entries set status = 'approved', approved_by = auth.uid(), approved_at = now()
+     where introduction_id = i.id and kind = 'meeting' and status = 'pending';
+  elsif p_to = 'reward_paid' then
+    update ledger_entries set status = 'paid', paid_at = now()
+     where introduction_id = i.id and kind = 'meeting' and status = 'approved';
+  elsif p_to in ('rejected','duplicate') then
+    update ledger_entries set status = 'void'
+     where introduction_id = i.id and kind = 'meeting' and status in ('pending','approved');
+  elsif p_to = 'approved' then
+    update scout_profiles set reputation_score = reputation_score + 5 where user_id = i.scout_id;
+    insert into reputation_events (scout_id, introduction_id, kind, points) values (i.scout_id, i.id, 'approved', 5);
+  end if;
+
+  perform write_audit('introduction.' || p_to, 'introduction', i.id::text, i.org_id,
+                      jsonb_build_object('from', v_from, 'note', p_note, 'actor', actor));
+  return i;
 end $$;
 
--- Server-controlled fields on a new submission: attribution window, duplicate
--- detection and per-scout limits. Clients cannot set these themselves.
-create or replace function public.prepare_new_submission() returns trigger
+-- Sales outcome track. Closed-won with a deal bonus creates a pending bonus.
+create or replace function public.set_deal_stage(p_intro uuid, p_to public.deal_stage, p_note text default null)
+returns public.introductions
 language plpgsql security definer set search_path = public as $$
 declare
-  b bounties%rowtype;
-  v_dup uuid;
+  i      introductions%rowtype;
+  c      campaigns%rowtype;
+  actor  text;
+  v_from public.deal_stage;
+begin
+  select * into i from introductions where id = p_intro for update;
+  if not found then raise exception 'introduction not found'; end if;
+  select * into c from campaigns where id = i.campaign_id;
+  v_from := i.deal_stage;
+  if public.is_admin() then actor := 'admin';
+  elsif public.is_org_member(i.org_id, array['owner','admin','seller']::org_role[]) then actor := 'company';
+  else raise exception 'not authorised';
+  end if;
+  if not public.deal_transition_allowed(i.status, i.deal_stage, p_to, actor) then
+    raise exception 'deal stage % -> % not allowed', i.deal_stage, p_to;
+  end if;
+
+  perform set_config('app.privileged', 'on', true);
+  update introductions set deal_stage = p_to,
+    deal_closed_at = case when p_to in ('closed_won','closed_lost') then now() else deal_closed_at end
+  where id = i.id returning * into i;
+  insert into introduction_events (introduction_id, from_deal_stage, to_deal_stage, actor_id, actor_kind, note)
+  values (i.id, v_from, p_to, auth.uid(), actor, p_note);
+
+  if p_to = 'closed_won' then
+    update scout_profiles set deals_count = deals_count + 1,
+                              reputation_score = reputation_score + 100 where user_id = i.scout_id;
+    insert into reputation_events (scout_id, introduction_id, kind, points) values (i.scout_id, i.id, 'closed_won', 100);
+    if c.deal_bonus_cents is not null then
+      insert into ledger_entries (introduction_id, org_id, scout_id, kind, account, amount_cents, memo) values
+        (i.id, i.org_id, null,       'deal_bonus', 'company_payable',  -c.deal_bonus_cents,      'Closed-deal bonus'),
+        (i.id, i.org_id, i.scout_id, 'deal_bonus', 'scout_payable',     c.scout_deal_reward_cents, 'Scout deal bonus'),
+        (i.id, i.org_id, null,       'deal_bonus', 'platform_revenue',  c.deal_fee_cents,          'Platform fee');
+    end if;
+  end if;
+  perform write_audit('introduction.deal.' || p_to, 'introduction', i.id::text, i.org_id,
+                      jsonb_build_object('from', v_from, 'note', p_note));
+  return i;
+end $$;
+
+-- Admin approval and (simulated) payment of a closed-deal bonus.
+create or replace function public.settle_deal_bonus(p_intro uuid, p_to public.ledger_status)
+returns void
+language plpgsql security definer set search_path = public as $$
+declare v_org uuid; n integer;
+begin
+  if not public.is_admin() then raise exception 'not authorised'; end if;
+  if p_to = 'approved' then
+    update ledger_entries set status = 'approved', approved_by = auth.uid(), approved_at = now()
+     where introduction_id = p_intro and kind = 'deal_bonus' and status = 'pending';
+  elsif p_to = 'paid' then
+    update ledger_entries set status = 'paid', paid_at = now()
+     where introduction_id = p_intro and kind = 'deal_bonus' and status = 'approved';
+  elsif p_to = 'void' then
+    update ledger_entries set status = 'void'
+     where introduction_id = p_intro and kind = 'deal_bonus' and status in ('pending','approved');
+  else
+    raise exception 'unsupported ledger status %', p_to;
+  end if;
+  get diagnostics n = row_count;
+  if n = 0 then raise exception 'no deal bonus in a state that allows this'; end if;
+  select org_id into v_org from introductions where id = p_intro;
+  perform write_audit('ledger.deal_bonus.' || p_to, 'introduction', p_intro::text, v_org, '{}');
+end $$;
+
+-- The prospect's response to their confirmation link. Called by the server
+-- (service role) after it has checked the link token; the prospect has no account.
+create or replace function public.record_prospect_consent(
+  p_intro uuid, p_accept boolean, p_relationship_confirmed boolean, p_evidence jsonb default '{}'
+) returns public.introductions
+language plpgsql security definer set search_path = public as $$
+declare
+  i introductions%rowtype;
+  v_to public.introduction_status;
+begin
+  if not public.is_privileged_context() then raise exception 'not authorised'; end if;
+  select * into i from introductions where id = p_intro for update;
+  if not found or i.consent_id is null then raise exception 'no consent request for this introduction'; end if;
+  v_to := case when p_accept and p_relationship_confirmed then 'consent_confirmed'::introduction_status
+               else 'withdrawn'::introduction_status end;
+  if not public.introduction_transition_allowed(i.status, v_to, 'system') then
+    raise exception 'introduction is not awaiting the prospect';
+  end if;
+  perform set_config('app.privileged', 'on', true);
+  update prospect_consents set
+    status = case when p_accept then 'granted'::consent_status else 'declined'::consent_status end,
+    relationship_confirmed = p_relationship_confirmed,
+    responded_at = now(), evidence = coalesce(p_evidence, '{}')
+  where id = i.consent_id and status = 'requested';
+  if not found then raise exception 'consent request is no longer open'; end if;
+  update introductions set status = v_to where id = i.id returning * into i;
+  insert into introduction_events (introduction_id, from_status, to_status, actor_kind, note)
+  values (i.id, 'approved', v_to, 'system',
+          case when v_to = 'consent_confirmed' then 'Prospect confirmed the introduction and the relationship'
+               when p_accept then 'Prospect did not recognise the relationship'
+               else 'Prospect declined' end);
+  if p_accept and not p_relationship_confirmed then
+    insert into risk_flags (entity_type, entity_id, reason, severity)
+    values ('introduction', i.id, 'Prospect did not confirm the stated relationship', 'high');
+  end if;
+  perform write_audit('introduction.consent.' || case when p_accept then 'granted' else 'declined' end,
+                      'introduction', i.id::text, i.org_id, '{}');
+  return i;
+end $$;
+
+-- Server-controlled fields on a new introduction: snapshot, attribution,
+-- duplicate and exclusion checks, per-Scout and budget limits.
+create or replace function public.prepare_new_introduction() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  c        campaigns%rowtype;
+  p        prospects%rowtype;
+  v_dup    uuid;
   v_active integer;
 begin
-  select * into b from bounties where id = new.bounty_id;
-  if b.status <> 'published' then
-    raise exception 'bounty is not accepting submissions';
+  select * into c from campaigns where id = new.campaign_id;
+  if c.status <> 'active' or c.expires_at <= now() then
+    raise exception 'campaign is not accepting introductions';
   end if;
-  new.org_id := b.org_id;
-  new.status := 'submitted';
-  new.submitted_at := now();
-  new.ownership_expires_at := now() + make_interval(days => b.ownership_window_days);
-  new.hired_at := null; new.start_date := null; new.guarantee_ends_at := null;
+  if not public.campaign_has_capacity(c.id) then
+    raise exception 'campaign budget or introduction cap reached';
+  end if;
+  if exists (select 1 from organization_members where org_id = c.org_id and user_id = new.scout_id) then
+    raise exception 'members of a company cannot earn rewards on its own campaigns';
+  end if;
+  select * into p from prospects where id = new.prospect_id;
+  if p.scout_id <> new.scout_id then raise exception 'prospect belongs to another Scout'; end if;
+  if p.erased_at is not null then raise exception 'prospect record has been erased'; end if;
 
-  select count(*) into v_active from submissions
-   where bounty_id = new.bounty_id and scout_id = new.scout_id
-     and status not in ('rejected','withdrawn');
-  if v_active >= b.max_active_per_scout then
-    raise exception 'submission limit reached for this bounty';
+  new.org_id := c.org_id;
+  new.status := 'proposed';
+  new.deal_stage := 'none';
+  new.consent_id := null;
+  new.proposed_at := now();
+  new.attested_at := now();
+  new.ownership_expires_at := now() + make_interval(days => c.ownership_window_days);
+  new.rejection_reason := null;
+  new.meeting_at := null; new.meeting_completed_at := null; new.qualified_at := null; new.deal_closed_at := null;
+  new.prospect_title := p.title;
+  new.prospect_company := p.company_name;
+  new.prospect_company_domain := public.normalize_domain(p.company_domain);
+  new.prospect_company_size := p.company_size;
+  new.prospect_industry := p.industry;
+
+  select count(*) into v_active from introductions
+   where campaign_id = new.campaign_id and scout_id = new.scout_id
+     and status not in ('rejected','duplicate','withdrawn','reward_paid','no_show');
+  if v_active >= c.max_active_per_scout then
+    raise exception 'limit of active introductions reached for this campaign';
   end if;
 
-  -- Earliest still-owned submission of the same person (by any identifier) at this employer.
-  select s.id into v_dup
-    from submissions s
-    join candidate_identifiers other on other.candidate_id = s.candidate_id
-    join candidate_identifiers mine  on mine.value_hash = other.value_hash
-   where mine.candidate_id = new.candidate_id
-     and s.org_id = b.org_id
-     and s.candidate_id <> new.candidate_id
-     and s.status <> 'withdrawn'
-     and s.ownership_expires_at > now()
-   order by s.submitted_at asc
+  -- Earliest live claim on the same person (any identifier) at this company.
+  select x.id into v_dup
+    from introductions x
+    join prospect_identifiers other on other.prospect_id = x.prospect_id
+    join prospect_identifiers mine  on mine.value_hash = other.value_hash
+   where mine.prospect_id = new.prospect_id
+     and x.org_id = c.org_id
+     and x.prospect_id <> new.prospect_id
+     and x.status not in ('withdrawn','duplicate')
+     and x.ownership_expires_at > now()
+   order by x.proposed_at asc
    limit 1;
   new.duplicate_of := v_dup;
   new.is_flagged_duplicate := v_dup is not null;
+
+  new.exclusion_match := exists (
+    select 1 from account_exclusions e
+     where e.org_id = c.org_id and new.prospect_company_domain is not null
+       and (new.prospect_company_domain = e.domain::text
+            or new.prospect_company_domain like '%.' || e.domain::text)
+  );
   return new;
 end $$;
-create trigger submissions_prepare before insert on public.submissions
-  for each row execute function public.prepare_new_submission();
+create trigger introductions_prepare before insert on public.introductions
+  for each row execute function public.prepare_new_introduction();
 
-create or replace function public.log_submission_insert() returns trigger
+create or replace function public.log_introduction_insert() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
-  insert into submission_events (submission_id, from_status, to_status, actor_id, note)
-  values (new.id, null, new.status, auth.uid(), 'Submitted');
+  insert into introduction_events (introduction_id, from_status, to_status, actor_id, actor_kind, note)
+  values (new.id, null, new.status, auth.uid(), 'scout', 'Introduction proposed');
   perform set_config('app.privileged', 'on', true);
-  update scout_profiles set submissions_count = submissions_count + 1 where user_id = new.scout_id;
+  update scout_profiles set introductions_count = introductions_count + 1 where user_id = new.scout_id;
+  if new.is_flagged_duplicate then
+    insert into risk_flags (entity_type, entity_id, reason, severity)
+    values ('introduction', new.id, 'Possible duplicate of an earlier introduction', 'medium');
+  end if;
   return new;
 end $$;
-create trigger submissions_log_insert after insert on public.submissions
-  for each row execute function public.log_submission_insert();
+create trigger introductions_log_insert after insert on public.introductions
+  for each row execute function public.log_introduction_insert();
 
--- Clients may not edit submission status/attribution fields directly.
-create or replace function public.guard_submission_update() returns trigger
+create or replace function public.guard_introduction_update() returns trigger
 language plpgsql as $$
 begin
-  if public.is_privileged_context() then
-    return new;
-  end if;
-  if (new.status, new.ownership_expires_at, new.duplicate_of, new.is_flagged_duplicate,
-      new.hired_at, new.guarantee_ends_at, new.scout_id, new.candidate_id, new.bounty_id, new.org_id)
+  if public.is_privileged_context() then return new; end if;
+  if (new.status, new.deal_stage, new.consent_id, new.ownership_expires_at, new.duplicate_of,
+      new.is_flagged_duplicate, new.exclusion_match, new.scout_id, new.prospect_id, new.campaign_id,
+      new.org_id, new.prospect_title, new.prospect_company, new.prospect_company_domain,
+      new.meeting_at, new.meeting_completed_at, new.qualified_at, new.proposed_at)
      is distinct from
-     (old.status, old.ownership_expires_at, old.duplicate_of, old.is_flagged_duplicate,
-      old.hired_at, old.guarantee_ends_at, old.scout_id, old.candidate_id, old.bounty_id, old.org_id) then
-    raise exception 'use transition_submission() to change submission state';
+     (old.status, old.deal_stage, old.consent_id, old.ownership_expires_at, old.duplicate_of,
+      old.is_flagged_duplicate, old.exclusion_match, old.scout_id, old.prospect_id, old.campaign_id,
+      old.org_id, old.prospect_title, old.prospect_company, old.prospect_company_domain,
+      old.meeting_at, old.meeting_completed_at, old.qualified_at, old.proposed_at) then
+    raise exception 'use transition_introduction() to change introduction state';
   end if;
   return new;
 end $$;
-create trigger submissions_guard before update on public.submissions
-  for each row execute function public.guard_submission_update();
+create trigger introductions_guard before update on public.introductions
+  for each row execute function public.guard_introduction_update();
 
--- Duplicate check that reveals only a yes/no, never who owns the candidate.
-create or replace function public.candidate_is_owned_at_org(p_org uuid, p_hashes text[])
+-- Duplicate pre-check that reveals only yes/no, never who owns the prospect.
+create or replace function public.prospect_is_claimed_at_org(p_org uuid, p_hashes text[])
 returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (
-    select 1
-    from submissions s
-    join candidate_identifiers ci on ci.candidate_id = s.candidate_id
-    where s.org_id = p_org
-      and ci.value_hash = any (p_hashes)
-      and s.ownership_expires_at > now()
-      and s.status <> 'withdrawn'
-      and s.scout_id <> auth.uid()
+    select 1 from introductions x
+    join prospect_identifiers pi on pi.prospect_id = x.prospect_id
+    where x.org_id = p_org and pi.value_hash = any (p_hashes)
+      and x.ownership_expires_at > now()
+      and x.status not in ('withdrawn','duplicate')
+      and x.scout_id <> auth.uid()
   );
 $$;
 
 -- =============================================================================
 -- Admin review functions (each writes an audit record)
 -- =============================================================================
-create or replace function public.review_bounty(p_bounty uuid, p_approve boolean, p_note text default null)
-returns public.bounties
+create or replace function public.review_campaign(p_campaign uuid, p_approve boolean, p_note text default null)
+returns public.campaigns
 language plpgsql security definer set search_path = public as $$
-declare b bounties%rowtype;
+declare c campaigns%rowtype;
 begin
   if not public.is_admin() then raise exception 'not authorised'; end if;
+  if not p_approve and coalesce(trim(p_note), '') = '' then
+    raise exception 'a note is required when requesting changes';
+  end if;
   perform set_config('app.privileged', 'on', true);
-  update bounties set
-    status       = case when p_approve then 'published'::bounty_status else 'rejected'::bounty_status end,
+  update campaigns set
+    status       = case when p_approve then 'active'::campaign_status else 'rejected'::campaign_status end,
     published_at = case when p_approve then coalesce(published_at, now()) else published_at end,
     reviewed_by  = auth.uid(),
     review_note  = p_note
-  where id = p_bounty and status = 'pending_review'
-  returning * into b;
-  if not found then raise exception 'bounty is not awaiting review'; end if;
-  perform write_audit(case when p_approve then 'bounty.approved' else 'bounty.rejected' end,
-                      'bounty', b.id::text, b.org_id, jsonb_build_object('note', p_note));
-  return b;
+  where id = p_campaign and status = 'pending_review'
+  returning * into c;
+  if not found then raise exception 'campaign is not awaiting review'; end if;
+  perform write_audit(case when p_approve then 'campaign.approved' else 'campaign.rejected' end,
+                      'campaign', c.id::text, c.org_id, jsonb_build_object('note', p_note));
+  return c;
 end $$;
 
 create or replace function public.set_verification(
@@ -849,13 +1166,19 @@ begin
                       jsonb_build_object('note', p_note));
 end $$;
 
--- Lock down: only signed-in users can call privileged functions; anon cannot.
-revoke execute on function public.transition_submission(uuid, public.submission_status, text, date) from public, anon;
-revoke execute on function public.review_bounty(uuid, boolean, text) from public, anon;
+-- Lock down: anonymous visitors can call none of the privileged functions.
+revoke execute on function public.transition_introduction(uuid, public.introduction_status, text, timestamptz) from public, anon;
+revoke execute on function public.set_deal_stage(uuid, public.deal_stage, text) from public, anon;
+revoke execute on function public.settle_deal_bonus(uuid, public.ledger_status) from public, anon;
+revoke execute on function public.record_prospect_consent(uuid, boolean, boolean, jsonb) from public, anon, authenticated;
+revoke execute on function public.review_campaign(uuid, boolean, text) from public, anon;
 revoke execute on function public.set_verification(text, uuid, public.verification_status, text) from public, anon;
 revoke execute on function public.write_audit(text, text, text, uuid, jsonb) from public, anon, authenticated;
-grant execute on function public.transition_submission(uuid, public.submission_status, text, date) to authenticated;
-grant execute on function public.review_bounty(uuid, boolean, text) to authenticated;
+grant execute on function public.transition_introduction(uuid, public.introduction_status, text, timestamptz) to authenticated;
+grant execute on function public.set_deal_stage(uuid, public.deal_stage, text) to authenticated;
+grant execute on function public.settle_deal_bonus(uuid, public.ledger_status) to authenticated;
+grant execute on function public.record_prospect_consent(uuid, boolean, boolean, jsonb) to service_role;
+grant execute on function public.review_campaign(uuid, boolean, text) to authenticated;
 grant execute on function public.set_verification(text, uuid, public.verification_status, text) to authenticated;
 
 -- =============================================================================
@@ -866,16 +1189,19 @@ alter table public.organizations            enable row level security;
 alter table public.organization_members     enable row level security;
 alter table public.organization_invitations enable row level security;
 alter table public.scout_profiles           enable row level security;
+alter table public.scout_experience         enable row level security;
 alter table public.fee_schedules            enable row level security;
 alter table public.platform_settings        enable row level security;
-alter table public.bounties                 enable row level security;
-alter table public.saved_bounties           enable row level security;
-alter table public.candidates               enable row level security;
-alter table public.candidate_identifiers    enable row level security;
-alter table public.candidate_consents       enable row level security;
+alter table public.campaigns                enable row level security;
+alter table public.campaign_target_accounts enable row level security;
+alter table public.account_exclusions       enable row level security;
+alter table public.saved_campaigns          enable row level security;
+alter table public.prospects                enable row level security;
+alter table public.prospect_identifiers     enable row level security;
+alter table public.prospect_consents        enable row level security;
 alter table public.data_requests            enable row level security;
-alter table public.submissions              enable row level security;
-alter table public.submission_events        enable row level security;
+alter table public.introductions            enable row level security;
+alter table public.introduction_events      enable row level security;
 alter table public.message_threads          enable row level security;
 alter table public.messages                 enable row level security;
 alter table public.notifications            enable row level security;
@@ -885,12 +1211,12 @@ alter table public.risk_flags               enable row level security;
 alter table public.ledger_entries           enable row level security;
 alter table public.audit_logs               enable row level security;
 
--- profiles: everyone signed in can see names; you edit only yourself.
+-- profiles: signed-in users see names; you edit only yourself.
 create policy profiles_read   on public.profiles for select to authenticated using (true);
 create policy profiles_insert on public.profiles for insert to authenticated with check (id = auth.uid() and platform_role = 'user');
 create policy profiles_update on public.profiles for update to authenticated using (id = auth.uid() or public.is_admin());
 
--- organizations: public directory; members with owner/admin edit.
+-- companies: public directory; owners/admins edit.
 create policy orgs_read   on public.organizations for select using (true);
 create policy orgs_insert on public.organizations for insert to authenticated with check (created_by = auth.uid());
 create policy orgs_update on public.organizations for update to authenticated
@@ -901,7 +1227,6 @@ create policy members_read on public.organization_members for select to authenti
 create policy members_write on public.organization_members for all to authenticated
   using (public.is_org_member(org_id, array['owner','admin']::org_role[]) or public.is_admin())
   with check (public.is_org_member(org_id, array['owner','admin']::org_role[]) or public.is_admin());
--- First member of a brand-new organisation (its creator) may add themself as owner.
 create policy members_bootstrap on public.organization_members for insert to authenticated
   with check (
     user_id = auth.uid() and role = 'owner'
@@ -913,10 +1238,13 @@ create policy invites_rw on public.organization_invitations for all to authentic
   using (public.is_org_member(org_id, array['owner','admin']::org_role[]) or public.is_admin())
   with check (public.is_org_member(org_id, array['owner','admin']::org_role[]) or public.is_admin());
 
--- scout profiles: public; edit own.
+-- Scout profiles and experience: public; edit your own.
 create policy scouts_read   on public.scout_profiles for select using (true);
 create policy scouts_insert on public.scout_profiles for insert to authenticated with check (user_id = auth.uid());
 create policy scouts_update on public.scout_profiles for update to authenticated using (user_id = auth.uid() or public.is_admin());
+create policy experience_read on public.scout_experience for select using (true);
+create policy experience_own  on public.scout_experience for all to authenticated
+  using (scout_id = auth.uid()) with check (scout_id = auth.uid());
 
 -- configuration: readable by signed-in users, writable by admins.
 create policy fees_read  on public.fee_schedules for select to authenticated using (true);
@@ -924,58 +1252,59 @@ create policy fees_write on public.fee_schedules for all to authenticated using 
 create policy settings_read  on public.platform_settings for select to authenticated using (true);
 create policy settings_write on public.platform_settings for all to authenticated using (public.is_admin()) with check (public.is_admin());
 
--- bounties: anyone sees published ones; org members see all of theirs.
-create policy bounties_read on public.bounties for select
-  using (status in ('published','filled','closed') or public.is_org_member(org_id) or public.is_admin());
-create policy bounties_insert on public.bounties for insert to authenticated
-  with check (created_by = auth.uid() and public.is_org_member(org_id, array['owner','admin','recruiter']::org_role[]));
-create policy bounties_update on public.bounties for update to authenticated
-  using (public.is_org_member(org_id, array['owner','admin','recruiter']::org_role[]) or public.is_admin());
+-- campaigns: anyone sees live ones; company members see all of theirs.
+create policy campaigns_read on public.campaigns for select
+  using (status in ('active','paused','closed') or public.is_org_member(org_id) or public.is_admin());
+create policy campaigns_insert on public.campaigns for insert to authenticated
+  with check (created_by = auth.uid() and public.is_org_member(org_id, array['owner','admin','seller']::org_role[]));
+create policy campaigns_update on public.campaigns for update to authenticated
+  using (public.is_org_member(org_id, array['owner','admin','seller']::org_role[]) or public.is_admin());
 
-create policy saved_rw on public.saved_bounties for all to authenticated
+create policy targets_read on public.campaign_target_accounts for select
+  using (exists (select 1 from campaigns c where c.id = campaign_id));   -- inherits campaigns RLS
+create policy targets_write on public.campaign_target_accounts for all to authenticated
+  using (public.is_org_member(public.campaign_org(campaign_id), array['owner','admin','seller']::org_role[]))
+  with check (public.is_org_member(public.campaign_org(campaign_id), array['owner','admin','seller']::org_role[]));
+
+create policy exclusions_company on public.account_exclusions for all to authenticated
+  using (public.is_org_member(org_id) or public.is_admin())
+  with check (public.is_org_member(org_id, array['owner','admin','seller']::org_role[]));
+
+create policy saved_rw on public.saved_campaigns for all to authenticated
   using (user_id = auth.uid()) with check (user_id = auth.uid());
 
--- candidates: the owning scout; admins; and an employer ONLY when the candidate
--- has granted consent for that organisation and has a submission there.
-create policy candidates_scout on public.candidates for all to authenticated
+-- prospects: the owning Scout; admins; a company ONLY after that prospect consented.
+create policy prospects_scout on public.prospects for all to authenticated
   using (scout_id = auth.uid()) with check (scout_id = auth.uid());
-create policy candidates_admin on public.candidates for select to authenticated using (public.is_admin());
-create policy candidates_employer on public.candidates for select to authenticated
-  using (public.employer_can_view_candidate(id));
+create policy prospects_admin on public.prospects for select to authenticated using (public.is_admin());
+create policy prospects_company on public.prospects for select to authenticated
+  using (public.company_can_view_prospect(id));
 
--- identifier hashes: only the owning scout (dedupe runs via candidate_is_owned_at_org()).
-create policy identifiers_scout on public.candidate_identifiers for all to authenticated
-  using (public.owns_candidate(candidate_id)) with check (public.owns_candidate(candidate_id));
+create policy identifiers_scout on public.prospect_identifiers for all to authenticated
+  using (public.owns_prospect(prospect_id)) with check (public.owns_prospect(prospect_id));
 
-create policy consents_read on public.candidate_consents for select to authenticated using (
-  public.owns_candidate(candidate_id) or public.is_org_member(org_id) or public.is_admin()
+-- Consents are written only by privileged functions.
+create policy consents_read on public.prospect_consents for select to authenticated using (
+  public.owns_prospect(prospect_id) or public.is_org_member(org_id) or public.is_admin()
 );
--- Consent rows are created/updated only by the server (service role) via the
--- candidate's confirmation link, so there is no client write policy.
 
 create policy data_requests_admin on public.data_requests for all to authenticated
   using (public.is_admin()) with check (public.is_admin());
 
--- submissions
-create policy submissions_scout_read on public.submissions for select to authenticated
-  using (scout_id = auth.uid());
-create policy submissions_employer_read on public.submissions for select to authenticated using (
-  public.is_org_member(org_id) and public.consent_granted(consent_id)
-);
-create policy submissions_admin_read on public.submissions for select to authenticated using (public.is_admin());
-create policy submissions_insert on public.submissions for insert to authenticated with check (
+-- introductions: the Scout; members of the company (identity stays in prospects); admins.
+create policy intros_scout_read on public.introductions for select to authenticated using (scout_id = auth.uid());
+create policy intros_company_read on public.introductions for select to authenticated using (public.is_org_member(org_id));
+create policy intros_admin_read on public.introductions for select to authenticated using (public.is_admin());
+create policy intros_insert on public.introductions for insert to authenticated with check (
   scout_id = auth.uid()
-  and status = 'submitted'
-  and public.owns_candidate(candidate_id)
-  and exists (select 1 from bounties b where b.id = bounty_id and b.status = 'published' and b.org_id = submissions.org_id)
+  and public.owns_prospect(prospect_id)
   and exists (select 1 from scout_profiles sp where sp.user_id = auth.uid() and sp.verification_status = 'verified')
 );
--- Scouts may edit their own pitch; every state change goes through transition_submission().
-create policy submissions_update on public.submissions for update to authenticated
-  using (scout_id = auth.uid());
+-- Scouts may edit their own wording; every state change goes through transition_introduction().
+create policy intros_update on public.introductions for update to authenticated using (scout_id = auth.uid());
 
-create policy events_read on public.submission_events for select to authenticated using (
-  exists (select 1 from submissions s where s.id = submission_id)   -- inherits submissions RLS
+create policy events_read on public.introduction_events for select to authenticated using (
+  exists (select 1 from introductions i where i.id = introduction_id)   -- inherits introductions RLS
 );
 
 -- messaging
@@ -983,58 +1312,64 @@ create policy threads_rw on public.message_threads for all to authenticated
   using (scout_id = auth.uid() or public.is_org_member(org_id) or public.is_admin())
   with check (scout_id = auth.uid() or public.is_org_member(org_id));
 create policy messages_read on public.messages for select to authenticated using (
-  exists (select 1 from message_threads t where t.id = thread_id)   -- inherits thread RLS
+  exists (select 1 from message_threads t where t.id = thread_id)
 );
 create policy messages_insert on public.messages for insert to authenticated with check (
   sender_id = auth.uid() and exists (select 1 from message_threads t where t.id = thread_id)
 );
 
-create policy notifications_own on public.notifications for select to authenticated using (user_id = auth.uid());
+create policy notifications_own  on public.notifications for select to authenticated using (user_id = auth.uid());
 create policy notifications_mark on public.notifications for update to authenticated using (user_id = auth.uid());
 
--- disputes: parties to the submission can open and read; admins resolve.
+-- disputes and fraud reports
 create policy disputes_read on public.disputes for select to authenticated using (
   raised_by = auth.uid() or public.is_admin()
-  or exists (select 1 from submissions s where s.id = submission_id)
+  or (introduction_id is not null and public.is_party_to_introduction(introduction_id))
 );
 create policy disputes_insert on public.disputes for insert to authenticated with check (
   raised_by = auth.uid() and status = 'open'
-  and exists (select 1 from submissions s where s.id = submission_id)
+  and (introduction_id is null or public.is_party_to_introduction(introduction_id))
 );
 create policy disputes_admin on public.disputes for update to authenticated using (public.is_admin());
 
 create policy reputation_read on public.reputation_events for select using (true);
 create policy risk_admin on public.risk_flags for all to authenticated using (public.is_admin()) with check (public.is_admin());
 
--- ledger: read-only for parties; all writes happen inside transition_submission().
-create policy ledger_scout on public.ledger_entries for select to authenticated using (scout_id = auth.uid());
-create policy ledger_org on public.ledger_entries for select to authenticated
-  using (public.is_org_member(org_id, array['owner','admin']::org_role[]) and account = 'employer_payable');
+-- ledger: read-only for the parties; all writes happen in privileged functions.
+create policy ledger_scout on public.ledger_entries for select to authenticated
+  using (scout_id = auth.uid() and account = 'scout_payable');
+create policy ledger_company on public.ledger_entries for select to authenticated
+  using (public.is_org_member(org_id, array['owner','admin']::org_role[]) and account = 'company_payable');
 create policy ledger_admin on public.ledger_entries for select to authenticated using (public.is_admin());
 
 create policy audit_admin on public.audit_logs for select to authenticated using (public.is_admin());
 
 -- =============================================================================
--- Storage: private résumé bucket. Objects are stored under <scout_id>/<file>.
--- Employers get short-lived signed URLs generated server-side after a consent check.
+-- Storage: public company logos under <org_id>/<file>; only owners/admins upload.
 -- =============================================================================
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('resumes', 'resumes', false, 10485760,
-        array['application/pdf','application/vnd.openxmlformats-officedocument.wordprocessingml.document'])
+values ('logos', 'logos', true, 524288, array['image/png','image/svg+xml','image/webp'])
 on conflict (id) do nothing;
 
-create policy resumes_owner_rw on storage.objects for all to authenticated
-  using (bucket_id = 'resumes' and (storage.foldername(name))[1] = auth.uid()::text)
-  with check (bucket_id = 'resumes' and (storage.foldername(name))[1] = auth.uid()::text);
+create or replace function public.can_manage_logo(p_name text) returns boolean
+language plpgsql stable security definer set search_path = public as $$
+begin
+  return public.is_org_member((storage.foldername(p_name))[1]::uuid, array['owner','admin']::org_role[]);
+exception when invalid_text_representation then
+  return false;
+end $$;
+
+create policy logos_write on storage.objects for all to authenticated
+  using (bucket_id = 'logos' and public.can_manage_logo(name))
+  with check (bucket_id = 'logos' and public.can_manage_logo(name));
 
 -- =============================================================================
 -- Baseline configuration
 -- =============================================================================
 insert into public.fee_schedules (name, platform_fee_bps, min_platform_fee_cents, is_default)
-values ('Launch default (25%)', 2500, 100000, true);
+values ('Launch default (20%)', 2000, 0, true);
 
 insert into public.platform_settings (key, value) values
   ('consent_text_version', '"2026-12-v1"'),
-  ('default_guarantee_days', '90'),
   ('default_ownership_window_days', '180'),
   ('payments_mode', '"simulated"');

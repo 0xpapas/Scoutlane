@@ -1,20 +1,21 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import { DemoBanner, SiteHeader } from "@/components/layout/site-header";
+import { DemoBanner, SiteFooter, SiteHeader } from "@/components/layout/site-header";
 import { themeScript } from "@/components/layout/theme";
+import { brand } from "@/config/brand";
 import "./globals.css";
 
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: { default: "Scoutline — hiring bounties for technical roles", template: "%s · Scoutline" },
-  description: "Companies post hiring bounties. Vetted scouts introduce candidates and get paid on successful placements.",
+  title: { default: `${brand.name} — ${brand.tagline}`, template: `%s · ${brand.name}` },
+  description: brand.description,
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" suppressHydrationWarning className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
+    <html lang="en" suppressHydrationWarning className={`dark ${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
@@ -25,9 +26,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <DemoBanner />
         <SiteHeader />
         <div id="content" className="flex flex-1 flex-col">{children}</div>
-        <footer className="border-t py-4 text-center text-[12px] text-fg-subtle">
-          Scoutline (working name) · Privacy · Candidate data requests
-        </footer>
+        <SiteFooter />
       </body>
     </html>
   );

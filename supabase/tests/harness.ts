@@ -68,3 +68,26 @@ export async function as<T>(db: Db, userId: string | null, fn: () => Promise<T>)
       select set_config('app.privileged', '', false);`);
   }
 }
+
+/** Run `fn` as the server's service role (e.g. handling a prospect's confirmation link). */
+export async function asService<T>(db: Db, fn: () => Promise<T>): Promise<T> {
+  await db.exec(`set role service_role;
+    select set_config('request.jwt.claim.role', 'service_role', false);`);
+  try {
+    return await fn();
+  } finally {
+    await db.exec(`reset role;
+      select set_config('request.jwt.claim.role', '', false);
+      select set_config('app.privileged', '', false);`);
+  }
+}
+
+/** Run `fn` as an anonymous visitor. */
+export async function asAnon<T>(db: Db, fn: () => Promise<T>): Promise<T> {
+  await db.exec(`set role anon; select set_config('request.jwt.claim.role', 'anon', false);`);
+  try {
+    return await fn();
+  } finally {
+    await db.exec(`reset role; select set_config('request.jwt.claim.role', '', false);`);
+  }
+}

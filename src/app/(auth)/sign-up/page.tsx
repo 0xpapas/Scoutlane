@@ -1,26 +1,30 @@
-import { Building2, Radar } from "lucide-react";
 import Link from "next/link";
+import { Button } from "@/components/ui/button";
+import { Field, Input } from "@/components/ui/form";
+import { brand } from "@/config/brand";
 import { AuthCard } from "../auth-card";
 
 export const metadata = { title: "Create an account" };
 
-const options = [
-  { icon: Building2, title: "I'm hiring", body: "Post bounties, review consented candidates, pay only on successful hires." },
-  { icon: Radar, title: "I'm a scout", body: "Introduce people you know to roles that fit. Earn when they're hired." },
-];
-
-export default function SignUpPage() {
+export default function SignUp() {
   return (
-    <AuthCard title="Create an account" footer={<>Already have an account? <Link href="/sign-in" className="text-fg underline">Sign in</Link></>}>
-      <div className="space-y-2">
-        {options.map((o) => (
-          <div key={o.title} className="flex gap-3 rounded-lg border bg-surface p-3.5">
-            <o.icon className="mt-0.5 size-4 shrink-0 text-accent" />
-            <div><div className="text-[13px] font-medium">{o.title}</div><p className="text-[12.5px] text-fg-muted">{o.body}</p></div>
-          </div>
+    <AuthCard title="Create your account" description="Choose how you'll use the marketplace. Every company and Scout is verified before going live.">
+      <fieldset className="grid gap-2" disabled>
+        <legend className="sr-only">Account type</legend>
+        {[
+          ["company", "I represent a company", "Publish campaigns and meet new customers."],
+          ["scout", `I want to be a ${brand.scoutTerm}`, "Introduce people you know and earn rewards."],
+        ].map(([v, t, d]) => (
+          <label key={v} className="flex gap-2 rounded-md border bg-surface px-3 py-2.5">
+            <input type="radio" name="as" value={v} className="mt-1" />
+            <span><span className="block text-[13px] font-medium">{t}</span><span className="text-[12px] text-fg-muted">{d}</span></span>
+          </label>
         ))}
-      </div>
-      <p className="text-[12px] text-fg-subtle">Every employer and scout is verified by our team before they can post or submit.</p>
+      </fieldset>
+      <Field label="Full name" htmlFor="name"><Input id="name" autoComplete="name" disabled /></Field>
+      <Field label="Work email" htmlFor="email"><Input id="email" type="email" autoComplete="email" disabled /></Field>
+      <Button variant="primary" className="w-full" disabled>Continue</Button>
+      <p className="text-[12.5px] text-fg-muted">Already have an account? <Link href="/sign-in" className="text-fg underline">Sign in</Link></p>
     </AuthCard>
   );
 }

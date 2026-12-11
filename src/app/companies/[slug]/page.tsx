@@ -1,51 +1,45 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { Container } from "@/components/layout/site-header";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardHeader } from "@/components/ui/card";
-import { Money, VerifiedMark } from "@/components/ui/misc";
+import { CampaignList } from "@/components/marketplace/campaign-list";
+import { Card, CardBody } from "@/components/ui/card";
+import { Avatar, Money, PageSkeleton, VerifiedMark } from "@/components/ui/misc";
 import { Stat, StatGrid } from "@/components/ui/stat";
-import { SECTOR_LABEL } from "@/lib/domain/sectors";
-import { getOrganization } from "@/server/queries";
+import { COMPANY_SIZES, INDUSTRIES } from "@/lib/domain/industries";
+import { percent } from "@/lib/utils";
+import { getOrganizationBySlug } from "@/server/queries";
 
-export default function CompanyPage({ params }: PageProps<"/companies/[slug]">) {
-  return <Suspense fallback={<Container>{null}</Container>}><Company params={params} /></Suspense>;
+export const metadata = { title: "Company profile" };
+
+export default function CompanyProfile({ params }: PageProps<"/companies/[slug]">) {
+  return <Container><Suspense fallback={<PageSkeleton />}><Body params={params} /></Suspense></Container>;
 }
 
-async function Company({ params }: { params: PageProps<"/companies/[slug]">["params"] }) {
+async function Body({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  const data = await getOrganization(slug);
+  const data = await getOrganizationBySlug(slug);
   if (!data) notFound();
-  const { org, bounties } = data;
+  const { org, campaigns, stats } = data;
   return (
-    <Container className="max-w-4xl space-y-5">
-      <header>
-        <h1 className="flex items-center gap-1.5 text-lg font-semibold">{org.name}<VerifiedMark verified={org.verification === "verified"} /></h1>
-        <p className="text-[13px] text-fg-muted">{SECTOR_LABEL[org.sector]} · {org.headquarters} · {org.headcountBand} employees</p>
-        <p className="mt-2 max-w-prose text-[13.5px]">{org.description}</p>
-        {org.verification !== "verified" && <Badge tone="warning" className="mt-2">Verification {org.verification}</Badge>}
-      </header>
+    <div className="space-y-6">
+      <div className="flex items-start gap-4">
+        <Avatar name={org.name} className="size-12 text-[14px]" />
+        <div>
+          <h1 className="flex items-center gap-1.5 text-xl font-semibold tracking-tight">{org.name} <VerifiedMark verified /></h1>
+          <p className="text-[13px] text-fg-muted">{INDUSTRIES[org.industry]} · {COMPANY_SIZES[org.companySize]} employees · {org.headquarters} · <span className="font-mono text-[12px]">{org.website.replace("https://", "")}</span></p>
+        </div>
+      </div>
+      <Card><CardBody className="space-y-2 text-[13.5px]"><p>{org.description}</p><p className="text-fg-muted">{org.productOverview}</p></CardBody></Card>
       <StatGrid>
-        <Stat label="Open bounties" value={bounties.length} />
-        <Stat label="Placements on Scoutline" value={org.placementsCount} />
-        <Stat label="Median days to hire" value={org.medianDaysToHire || "—"} />
-        <Stat label="Open bounty value" value={<Money cents={bounties.reduce((n, b) => n + b.bountyCents, 0)} />} />
+        <Stat label="Active campaigns" value={campaigns.length} />
+        <Stat label="Meetings held" value={stats.meetingsHeld} />
+        <Stat label="Introductions reviewed" value={percent(stats.reviewRate)} detail="share with a decision" />
+        <Stat label="Rewards paid" value={<Money cents={stats.rewardsPaidCents} />} />
       </StatGrid>
-      <Card>
-        <CardHeader title="Open bounties" />
-        <ul className="divide-y">
-          {bounties.map((b) => (
-            <li key={b.id}>
-              <Link href={`/bounties/${b.id}`} className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-surface-2/60">
-                <span className="text-[13px] font-medium">{b.title}</span>
-                <Money cents={b.scoutRewardCents} className="text-[13px] text-accent" />
-              </Link>
-            </li>
-          ))}
-          {bounties.length === 0 && <li className="px-4 py-6 text-center text-[13px] text-fg-muted">No open bounties.</li>}
-        </ul>
-      </Card>
-    </Container>
+      <div>
+        <h2 className="mb-3 text-[14px] font-semibold">Open campaigns</h2>
+        <CampaignList campaigns={campaigns} />
+      </div>
+    </div>
   );
 }

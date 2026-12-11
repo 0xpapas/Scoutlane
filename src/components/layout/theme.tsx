@@ -2,8 +2,8 @@
 import { Moon, Sun } from "lucide-react";
 import { useSyncExternalStore } from "react";
 
-/** Inline script: applies the saved/system theme before first paint (no flash). */
-export const themeScript = `(function(){try{var t=localStorage.getItem('theme');if(t==='dark'||(!t&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark')}catch(e){}})()`;
+/** Inline script: dark (black) is the default; light only if the user chose it. Runs before first paint. */
+export const themeScript = `(function(){try{document.documentElement.classList.toggle('dark',localStorage.getItem('theme')!=='light')}catch(e){}})()`;
 
 function subscribe(onChange: () => void) {
   const obs = new MutationObserver(onChange);

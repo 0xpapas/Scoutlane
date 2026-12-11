@@ -1,10 +1,14 @@
 /**
- * Candidate attribution. A scout "owns" a candidate at an employer for the
- * bounty's ownership window from first submission. Ownership is checked on
- * hashed identifiers so one scout never sees another scout's candidate data.
+ * Introduction attribution and eligibility.
+ *
+ * - A Scout "owns" a prospect at a company for the campaign's ownership window
+ *   from first introduction. Ownership is checked on hashed identifiers, so one
+ *   Scout never sees another Scout's prospect data.
+ * - Companies can exclude existing customers and open opportunities by domain.
+ *   Scouts never see that list; matches are flagged for the company.
  */
 
-export type IdentifierKind = "email" | "linkedin" | "phone" | "github";
+export type IdentifierKind = "email" | "linkedin" | "phone";
 
 export function normalizeEmail(raw: string): string | null {
   const v = raw.trim().toLowerCase();
@@ -17,22 +21,34 @@ export function normalizeLinkedIn(raw: string): string | null {
   return m ? `linkedin:${decodeURIComponent(m[1]).toLowerCase().replace(/\/$/, "")}` : null;
 }
 
-export function normalizeGitHub(raw: string): string | null {
-  const m = raw.trim().match(/github\.com\/([A-Za-z0-9-]{1,39})\/?$/i);
-  return m ? `github:${m[1].toLowerCase()}` : null;
-}
-
 /** Digits only, keeping a leading country code; rejects implausibly short numbers. */
 export function normalizePhone(raw: string): string | null {
   const digits = raw.replace(/\D/g, "");
   return digits.length >= 8 && digits.length <= 15 ? `phone:${digits}` : null;
 }
 
-export function candidateIdentifiers(input: {
+/**
+ * "https://www.Acme-Insurance.com/about" → "acme-insurance.com". Must match
+ * `normalize_domain()` in SQL.
+ */
+export function normalizeDomain(raw: string): string | null {
+  let v = raw.trim().toLowerCase();
+  if (!v) return null;
+  v = v.replace(/^[a-z]+:\/\//, "").replace(/^www\./, "");
+  v = v.split(/[/?#:]/)[0];
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(v) ? v : null;
+}
+
+/** The company domain from a work email, if it looks like one. */
+export function domainFromEmail(email: string): string | null {
+  const e = normalizeEmail(email);
+  return e ? normalizeDomain(e.split("@")[1]) : null;
+}
+
+export function prospectIdentifiers(input: {
   email?: string | null;
   linkedinUrl?: string | null;
   phone?: string | null;
-  githubUrl?: string | null;
 }): { kind: IdentifierKind; value: string }[] {
   const out: { kind: IdentifierKind; value: string }[] = [];
   const email = input.email ? normalizeEmail(input.email) : null;
@@ -41,51 +57,63 @@ export function candidateIdentifiers(input: {
   if (li) out.push({ kind: "linkedin", value: li });
   const ph = input.phone ? normalizePhone(input.phone) : null;
   if (ph) out.push({ kind: "phone", value: ph });
-  const gh = input.githubUrl ? normalizeGitHub(input.githubUrl) : null;
-  if (gh) out.push({ kind: "github", value: gh });
   return out;
 }
 
-export interface PriorSubmission {
+export interface PriorIntroduction {
   id: string;
   scoutId: string;
   orgId: string;
   identifiers: string[];
-  submittedAt: Date;
+  proposedAt: Date;
   ownershipExpiresAt: Date;
   status: string;
 }
 
 export type AttributionResult =
   | { kind: "clear" }
-  | { kind: "own_resubmission"; priorId: string }
+  | { kind: "own_reintroduction"; priorId: string }
   | { kind: "duplicate"; priorId: string; ownedUntil: Date };
 
+/** Statuses that release a claim on the prospect. */
+const RELEASED = new Set(["withdrawn", "duplicate"]);
+
 /**
- * Decides attribution for a new submission. Earliest active, unexpired claim
- * at the same employer wins. Must match `prepare_new_submission()` in SQL.
+ * Earliest live, unexpired claim on the same person at the same company wins.
+ * Must match `prepare_new_introduction()` in SQL.
  */
 export function resolveAttribution(
-  candidate: { scoutId: string; orgId: string; identifiers: string[] },
-  prior: PriorSubmission[],
+  intro: { scoutId: string; orgId: string; identifiers: string[] },
+  prior: PriorIntroduction[],
   now: Date = new Date(),
 ): AttributionResult {
-  const ids = new Set(candidate.identifiers);
+  const ids = new Set(intro.identifiers);
   const live = prior
     .filter(
       (p) =>
-        p.orgId === candidate.orgId &&
-        p.status !== "withdrawn" &&
+        p.orgId === intro.orgId &&
+        !RELEASED.has(p.status) &&
         p.ownershipExpiresAt > now &&
         p.identifiers.some((i) => ids.has(i)),
     )
-    .sort((a, b) => a.submittedAt.getTime() - b.submittedAt.getTime());
+    .sort((a, b) => a.proposedAt.getTime() - b.proposedAt.getTime());
   const first = live[0];
   if (!first) return { kind: "clear" };
-  if (first.scoutId === candidate.scoutId) return { kind: "own_resubmission", priorId: first.id };
+  if (first.scoutId === intro.scoutId) return { kind: "own_reintroduction", priorId: first.id };
   return { kind: "duplicate", priorId: first.id, ownedUntil: first.ownershipExpiresAt };
 }
 
-export function ownershipExpiry(submittedAt: Date, windowDays: number): Date {
-  return new Date(submittedAt.getTime() + windowDays * 86_400_000);
+/** True when the prospect's company is on the company's private exclusion list. */
+export function isExcludedAccount(prospectDomain: string | null, exclusions: string[]): boolean {
+  if (!prospectDomain) return false;
+  const d = normalizeDomain(prospectDomain);
+  if (!d) return false;
+  return exclusions.some((x) => {
+    const e = normalizeDomain(x);
+    return e !== null && (d === e || d.endsWith(`.${e}`));
+  });
+}
+
+export function ownershipExpiry(proposedAt: Date, windowDays: number): Date {
+  return new Date(proposedAt.getTime() + windowDays * 86_400_000);
 }
