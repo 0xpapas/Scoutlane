@@ -1,0 +1,125 @@
+@import "tailwindcss";
+
+/* Class-based dark mode: <html class="dark">, set before paint by ThemeScript. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Scoutline design tokens.
+ * Graphite neutrals, a single jade accent for "money / positive outcome",
+ * and semantic tones for pipeline states. Values are OKLCH for even contrast.
+ */
+:root {
+  --bg: oklch(0.985 0.002 95);
+  --surface: oklch(1 0 0);
+  --surface-2: oklch(0.967 0.003 95);
+  --border: oklch(0.912 0.004 95);
+  --border-strong: oklch(0.85 0.005 95);
+  --fg: oklch(0.21 0.008 250);
+  --fg-muted: oklch(0.47 0.01 250);
+  --fg-subtle: oklch(0.6 0.008 250);
+  --accent: oklch(0.52 0.12 165);
+  --accent-fg: oklch(0.99 0 0);
+  --accent-soft: oklch(0.95 0.035 165);
+  --ring: oklch(0.52 0.12 165 / 0.45);
+
+  --tone-info: oklch(0.52 0.13 250);
+  --tone-info-soft: oklch(0.95 0.03 250);
+  --tone-progress: oklch(0.5 0.14 290);
+  --tone-progress-soft: oklch(0.95 0.03 290);
+  --tone-warning: oklch(0.55 0.13 70);
+  --tone-warning-soft: oklch(0.96 0.045 85);
+  --tone-danger: oklch(0.54 0.18 25);
+  --tone-danger-soft: oklch(0.96 0.025 25);
+  --tone-success: var(--accent);
+  --tone-success-soft: var(--accent-soft);
+}
+
+.dark {
+  --bg: oklch(0.16 0.006 250);
+  --surface: oklch(0.195 0.007 250);
+  --surface-2: oklch(0.225 0.008 250);
+  --border: oklch(0.29 0.008 250);
+  --border-strong: oklch(0.36 0.01 250);
+  --fg: oklch(0.95 0.004 250);
+  --fg-muted: oklch(0.72 0.008 250);
+  --fg-subtle: oklch(0.58 0.008 250);
+  --accent: oklch(0.74 0.13 165);
+  --accent-fg: oklch(0.18 0.02 165);
+  --accent-soft: oklch(0.3 0.05 165);
+  --ring: oklch(0.74 0.13 165 / 0.5);
+
+  --tone-info: oklch(0.75 0.11 250);
+  --tone-info-soft: oklch(0.3 0.05 250);
+  --tone-progress: oklch(0.76 0.11 290);
+  --tone-progress-soft: oklch(0.3 0.05 290);
+  --tone-warning: oklch(0.8 0.12 80);
+  --tone-warning-soft: oklch(0.32 0.05 80);
+  --tone-danger: oklch(0.72 0.15 25);
+  --tone-danger-soft: oklch(0.31 0.06 25);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-subtle: var(--fg-subtle);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-ring: var(--ring);
+  --color-info: var(--tone-info);
+  --color-info-soft: var(--tone-info-soft);
+  --color-progress: var(--tone-progress);
+  --color-progress-soft: var(--tone-progress-soft);
+  --color-warning: var(--tone-warning);
+  --color-warning-soft: var(--tone-warning-soft);
+  --color-danger: var(--tone-danger);
+  --color-danger-soft: var(--tone-danger-soft);
+  --color-success: var(--tone-success);
+  --color-success-soft: var(--tone-success-soft);
+
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  html {
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    font-feature-settings: "cv11", "ss01";
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      transition: none !important;
+      animation: none !important;
+    }
+  }
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
