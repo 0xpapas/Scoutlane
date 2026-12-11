@@ -13,4 +13,10 @@ export const brand = {
   /** Members who introduce prospects. */
   scoutTerm: "Scout",
   scoutTermPlural: "Scouts",
+  /** What a public campaign listing is called on the marketplace. */
+  listingTerm: "bounty",
+  listingTermPlural: "bounties",
 } as const;
+
+/** Lowercase wordmark with a full stop, e.g. "scoutlane." */
+export const wordmark = `${brand.name.toLowerCase()}.`;

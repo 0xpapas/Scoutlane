@@ -5,62 +5,62 @@
 
 /*
  * Design tokens (brand colors are configurable here).
- * Monochrome: black is the default canvas, white is the text and the primary
- * action. Color is reserved for warnings and errors. Light mode is the inverse.
- * `.dark` is the default theme (see ThemeScript); :root holds the light variant.
+ * Light, off-white canvas; near-black type; thin borders. Color is restrained
+ * and purposeful: green = active / verified / money, blue = company sector,
+ * violet = target industries, amber/red = warnings. `.dark` is an opt-in variant.
  */
 :root {
-  --bg: oklch(1 0 0);
+  --bg: oklch(0.985 0.002 90);
   --surface: oklch(1 0 0);
-  --surface-2: oklch(0.965 0 0);
-  --border: oklch(0.92 0 0);
-  --border-strong: oklch(0.85 0 0);
-  --fg: oklch(0.145 0 0);
-  --fg-muted: oklch(0.45 0 0);
-  --fg-subtle: oklch(0.6 0 0);
-  --accent: oklch(0.145 0 0);
-  --accent-fg: oklch(1 0 0);
-  --accent-soft: oklch(0.94 0 0);
-  --ring: oklch(0.145 0 0 / 0.35);
-  --grid-line: oklch(0 0 0 / 0.05);
+  --surface-2: oklch(0.97 0.002 90);
+  --border: oklch(0.925 0.003 90);
+  --border-strong: oklch(0.87 0.004 90);
+  --fg: oklch(0.18 0.005 260);
+  --fg-muted: oklch(0.46 0.008 260);
+  --fg-subtle: oklch(0.6 0.008 260);
+  --accent: oklch(0.52 0.13 150);
+  --accent-fg: oklch(0.99 0 0);
+  --accent-soft: oklch(0.95 0.04 150);
+  --ring: oklch(0.18 0.005 260 / 0.3);
+  --grid-line: oklch(0 0 0 / 0.04);
 
-  --tone-info: oklch(0.4 0 0);
-  --tone-info-soft: oklch(0.955 0 0);
-  --tone-progress: oklch(0.25 0 0);
-  --tone-progress-soft: oklch(0.93 0 0);
-  --tone-warning: oklch(0.52 0.11 70);
-  --tone-warning-soft: oklch(0.965 0.035 85);
+  --tone-info: oklch(0.52 0.15 255);
+  --tone-info-soft: oklch(0.95 0.03 255);
+  --tone-progress: oklch(0.5 0.16 295);
+  --tone-progress-soft: oklch(0.95 0.035 295);
+  --tone-warning: oklch(0.55 0.12 70);
+  --tone-warning-soft: oklch(0.96 0.045 85);
   --tone-danger: oklch(0.54 0.18 25);
-  --tone-danger-soft: oklch(0.965 0.02 25);
-  --tone-success: oklch(1 0 0);
-  --tone-success-soft: oklch(0.145 0 0);
+  --tone-danger-soft: oklch(0.96 0.025 25);
+  --tone-success: var(--accent);
+  --tone-success-soft: var(--accent-soft);
 }
 
 .dark {
-  --bg: oklch(0 0 0);
-  --surface: oklch(0.145 0 0);
-  --surface-2: oklch(0.2 0 0);
-  --border: oklch(0.24 0 0);
-  --border-strong: oklch(0.32 0 0);
-  --fg: oklch(1 0 0);
-  --fg-muted: oklch(0.7 0 0);
-  --fg-subtle: oklch(0.52 0 0);
-  --accent: oklch(1 0 0);
-  --accent-fg: oklch(0 0 0);
-  --accent-soft: oklch(0.2 0 0);
-  --ring: oklch(1 0 0 / 0.45);
-  --grid-line: oklch(1 0 0 / 0.06);
+  --bg: oklch(0.15 0.003 260);
+  --surface: oklch(0.19 0.004 260);
+  --surface-2: oklch(0.23 0.005 260);
+  --border: oklch(0.28 0.005 260);
+  --border-strong: oklch(0.35 0.006 260);
+  --fg: oklch(0.96 0.002 260);
+  --fg-muted: oklch(0.72 0.006 260);
+  --fg-subtle: oklch(0.57 0.006 260);
+  --accent: oklch(0.76 0.14 150);
+  --accent-fg: oklch(0.18 0.02 150);
+  --accent-soft: oklch(0.3 0.05 150);
+  --ring: oklch(0.96 0.002 260 / 0.4);
+  --grid-line: oklch(1 0 0 / 0.05);
 
-  --tone-info: oklch(0.82 0 0);
-  --tone-info-soft: oklch(0.19 0 0);
-  --tone-progress: oklch(0.95 0 0);
-  --tone-progress-soft: oklch(0.26 0 0);
-  --tone-warning: oklch(0.83 0.1 85);
-  --tone-warning-soft: oklch(0.24 0.035 85);
+  --tone-info: oklch(0.76 0.11 255);
+  --tone-info-soft: oklch(0.3 0.05 255);
+  --tone-progress: oklch(0.77 0.11 295);
+  --tone-progress-soft: oklch(0.3 0.05 295);
+  --tone-warning: oklch(0.8 0.12 80);
+  --tone-warning-soft: oklch(0.32 0.05 80);
   --tone-danger: oklch(0.72 0.15 25);
-  --tone-danger-soft: oklch(0.24 0.05 25);
-  --tone-success: oklch(0 0 0);
-  --tone-success-soft: oklch(1 0 0);
+  --tone-danger-soft: oklch(0.31 0.06 25);
+  --tone-success: var(--accent);
+  --tone-success-soft: var(--accent-soft);
 }
 
 @theme inline {

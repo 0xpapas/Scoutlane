@@ -4,8 +4,8 @@ import { demoIdentity } from "@/server/queries";
 
 const nav = [
   { href: "/scout", label: "Overview", exact: true },
-  { href: "/scout/discover", label: "Discover campaigns" },
-  { href: "/scout/saved", label: "Saved campaigns" },
+  { href: "/scout/discover", label: "Discover bounties" },
+  { href: "/scout/saved", label: "Saved bounties" },
   { href: "/scout/introductions", label: "My introductions" },
   { href: "/scout/earnings", label: "Earnings" },
   { href: "/scout/notifications", label: "Notifications" },

@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { Container } from "@/components/layout/site-header";
-import { CampaignList } from "@/components/marketplace/campaign-list";
+import { BountyCard } from "@/components/marketplace/bounty-card";
 import { Card, CardBody } from "@/components/ui/card";
 import { Avatar, Money, PageSkeleton, VerifiedMark } from "@/components/ui/misc";
 import { Stat, StatGrid } from "@/components/ui/stat";
@@ -38,7 +38,7 @@ async function Body({ params }: { params: Promise<{ slug: string }> }) {
       </StatGrid>
       <div>
         <h2 className="mb-3 text-[14px] font-semibold">Open campaigns</h2>
-        <CampaignList campaigns={campaigns} />
+        <div className="space-y-4">{campaigns.map((c) => <BountyCard key={c.id} c={c} href={`/campaigns/${c.id}`} />)}</div>
       </div>
     </div>
   );

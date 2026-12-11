@@ -4,7 +4,7 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com); dat
 
 ## [0.2.0] - 2026-12-11 (Pivot: B2B warm-introduction marketplace)
 ### Changed
-- Visual design is now monochrome and tech-forward: black by default, white text and primary actions, mono labels and status chips, a faint grid on hero sections. Light mode remains as an option.
+- Homepage is now the marketplace: centred headline, search, industry chips and bounty cards (company, sector, status, target industries, reward, bonus, decision-makers, availability). Off-white, minimal design with restrained color; compact navigation (Explore bounties, For companies, How it works, Sign in, Get started); demo workspace links moved to the top strip; theme toggle moved to the footer. Public listings are called "bounties".
 - Product pivoted from recruiting bounties to warm B2B introductions. Recruiting code removed (preserved at tag `recruiting-m1`). See MIGRATION_PLAN.md for what was kept, changed and replaced.
 - Default platform fee is now 20%, included in the company's reward, with no minimum.
 - Brand name, tagline and terminology now come from `src/config/brand.ts`.

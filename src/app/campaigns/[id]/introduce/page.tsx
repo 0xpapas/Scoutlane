@@ -32,7 +32,7 @@ async function Body({ params }: { params: Promise<{ id: string }> }) {
       {c.accepting ? (
         <IntroductionForm campaignId={c.id} companyName={c.org.name} rewardCents={c.scoutMeetingRewardCents} />
       ) : (
-        <p className="text-[13px] text-fg-muted">This campaign isn&apos;t accepting introductions right now.</p>
+        <p className="text-[13px] text-fg-muted">This bounty isn&apos;t accepting introductions right now.</p>
       )}
     </div>
   );

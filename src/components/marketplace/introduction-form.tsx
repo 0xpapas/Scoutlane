@@ -82,7 +82,7 @@ export function IntroductionForm({ campaignId, companyName, rewardCents }: { cam
           <Field className="sm:col-span-2" label="Describe the relationship" htmlFor="relationshipContext" error={e.relationshipContext} hint="Where you worked together, how often you speak. At least 40 characters.">
             <Textarea id="relationshipContext" name="relationshipContext" className="min-h-20" {...err("relationshipContext")} />
           </Field>
-          <Field className="sm:col-span-2" label="Why this company, why now?" htmlFor="relevanceNote" error={e.relevanceNote} hint="The problem they've told you about and how it matches the campaign's qualification criteria.">
+          <Field className="sm:col-span-2" label="Why this company, why now?" htmlFor="relevanceNote" error={e.relevanceNote} hint="The problem they've told you about and how it matches the bounty's qualification criteria.">
             <Textarea id="relevanceNote" name="relevanceNote" {...err("relevanceNote")} />
           </Field>
         </CardBody>

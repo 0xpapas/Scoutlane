@@ -6,66 +6,63 @@ import { Logo } from "./logo";
 import { ThemeToggle } from "./theme";
 
 const nav = [
-  { href: "/how-it-works", label: "How it works" },
+  { href: "/campaigns", label: `Explore ${brand.listingTermPlural}` },
   { href: "/for-companies", label: "For companies" },
-  { href: "/for-scouts", label: `For ${brand.scoutTermPlural}` },
-  { href: "/campaigns", label: "Campaigns" },
-  { href: "/pricing", label: "Pricing" },
+  { href: "/how-it-works", label: "How it works" },
 ];
 
 /** Until sign-in exists, these open each workspace as a fictional demo user. */
 const workspaces = [
-  { href: "/scout", label: `${brand.scoutTerm} workspace` },
-  { href: "/company", label: "Company workspace" },
-  { href: "/admin", label: "Admin console" },
+  { href: "/scout", label: brand.scoutTerm },
+  { href: "/company", label: "Company" },
+  { href: "/admin", label: "Admin" },
 ];
 
 export function SiteHeader() {
   return (
-    <header className="sticky top-0 z-30 border-b bg-bg/75 backdrop-blur-md">
-      <div className="mx-auto flex h-14 max-w-7xl items-center gap-8 px-4 sm:px-6">
+    <header className="sticky top-0 z-30 border-b bg-bg/85 backdrop-blur-md">
+      <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-4 sm:px-6">
         <Logo />
-        <nav aria-label="Primary" className="hidden items-center gap-0.5 text-[13px] lg:flex">
+        <nav aria-label="Primary" className="ml-auto hidden items-center gap-1 text-[14px] md:flex">
           {nav.map((n) => (
-            <Link key={n.href} href={n.href} className="rounded-md px-2.5 py-1 text-fg-muted transition-colors hover:text-fg">
+            <Link key={n.href} href={n.href} className="rounded-md px-3 py-1.5 text-fg-muted transition-colors hover:text-fg">
               {n.label}
             </Link>
           ))}
+          <Link href="/sign-in" className="rounded-md px-3 py-1.5 text-fg-muted transition-colors hover:text-fg">Sign in</Link>
         </nav>
-        <div className="ml-auto flex items-center gap-1.5">
-          <details className="group relative">
-            <summary className="flex h-7 cursor-pointer list-none items-center gap-1 rounded-md px-2 text-[13px] text-fg-muted hover:bg-surface-2 hover:text-fg [&::-webkit-details-marker]:hidden">
-              <Menu className="size-4 lg:hidden" aria-hidden />
-              <span className="hidden lg:inline">Demo workspaces</span>
-              <span className="sr-only lg:hidden">Menu</span>
+        <div className="ml-auto flex items-center gap-1 md:ml-0">
+          <ButtonLink href="/sign-up" variant="primary" size="sm" className="h-8 rounded-full px-4">Get started</ButtonLink>
+          <details className="group relative md:hidden">
+            <summary className="flex size-8 cursor-pointer list-none items-center justify-center rounded-md text-fg-muted hover:bg-surface-2 hover:text-fg [&::-webkit-details-marker]:hidden">
+              <Menu className="size-4" aria-hidden />
+              <span className="sr-only">Menu</span>
             </summary>
-            <div className="absolute right-0 mt-1 w-56 rounded-lg border bg-surface p-1 shadow-lg">
-              <div className="lg:hidden">
-                {nav.map((n) => (
-                  <Link key={n.href} href={n.href} className="block rounded-md px-2.5 py-1.5 text-[13px] hover:bg-surface-2">{n.label}</Link>
-                ))}
-                <div className="my-1 border-t" />
-              </div>
-              <div className="px-2.5 pb-1 pt-1.5 text-[11px] uppercase tracking-wide text-fg-subtle">Demo workspaces</div>
-              {workspaces.map((n) => (
-                <Link key={n.href} href={n.href} className="block rounded-md px-2.5 py-1.5 text-[13px] hover:bg-surface-2">{n.label}</Link>
+            <div className="absolute right-0 mt-2 w-52 rounded-lg border bg-surface p-1 shadow-lg">
+              {[...nav, { href: "/sign-in", label: "Sign in" }].map((n) => (
+                <Link key={n.href} href={n.href} className="block rounded-md px-3 py-2 text-[14px] hover:bg-surface-2">{n.label}</Link>
               ))}
             </div>
           </details>
-          <ThemeToggle />
-          <ButtonLink href="/sign-in" variant="ghost" size="sm" className="hidden sm:inline-flex">Sign in</ButtonLink>
-          <ButtonLink href="/sign-up" variant="primary" size="sm">Get started</ButtonLink>
         </div>
       </div>
     </header>
   );
 }
 
+/** Dev-only strip: says the data is fictional and opens each demo workspace. */
 export function DemoBanner() {
   return (
-    <div className="border-b px-4 py-1.5 text-center font-mono text-[11px] uppercase tracking-wider text-fg-subtle">
-      <span className="mr-2 inline-block size-1.5 rounded-full bg-fg-muted align-middle" aria-hidden />
+    <div className="border-b bg-surface-2 px-4 py-1.5 text-center text-[12px] text-fg-muted">
       Demo build · fictional data · simulated payments
+      <span className="mx-2 text-fg-subtle">|</span>
+      Open a workspace:{" "}
+      {workspaces.map((w, i) => (
+        <span key={w.href}>
+          {i > 0 && <span className="text-fg-subtle"> · </span>}
+          <Link href={w.href} className="font-medium text-fg underline-offset-2 hover:underline">{w.label}</Link>
+        </span>
+      ))}
     </div>
   );
 }
@@ -75,11 +72,13 @@ export function SiteFooter() {
     <footer className="border-t">
       <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 py-6 text-[12px] text-fg-subtle sm:flex-row sm:items-center sm:justify-between sm:px-6">
         <span>{brand.legalName} · {brand.tagline}</span>
-        <nav className="flex flex-wrap gap-4" aria-label="Footer">
+        <nav className="flex flex-wrap items-center gap-4" aria-label="Footer">
           <Link href="/how-it-works" className="hover:text-fg">How it works</Link>
           <Link href="/pricing" className="hover:text-fg">Pricing</Link>
+          <Link href="/for-scouts" className="hover:text-fg">For {brand.scoutTermPlural}</Link>
           <span>Privacy</span>
           <span>Prospect data requests</span>
+          <ThemeToggle />
         </nav>
       </div>
     </footer>

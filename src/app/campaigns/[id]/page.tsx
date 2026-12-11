@@ -12,7 +12,7 @@ import { formatBps } from "@/lib/domain/money";
 import { daysUntil, formatDate } from "@/lib/utils";
 import { getCampaign } from "@/server/queries";
 
-export const metadata = { title: "Campaign" };
+export const metadata = { title: "Bounty" };
 
 export default function CampaignPage({ params }: PageProps<"/campaigns/[id]">) {
   return (
@@ -110,7 +110,7 @@ async function CampaignDetail({ params }: { params: Promise<{ id: string }> }) {
             {c.accepting ? (
               <ButtonLink href={`/campaigns/${c.id}/introduce`} variant="primary" className="w-full">Propose an introduction</ButtonLink>
             ) : (
-              <p className="rounded-md bg-surface-2 px-3 py-2 text-[12.5px] text-fg-muted">This campaign isn&apos;t accepting introductions right now.</p>
+              <p className="rounded-md bg-surface-2 px-3 py-2 text-[12.5px] text-fg-muted">This bounty isn&apos;t accepting introductions right now.</p>
             )}
           </CardBody>
         </Card>

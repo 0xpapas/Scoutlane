@@ -51,7 +51,7 @@ export function Avatar({ name, className }: { name: string; className?: string }
 export function VerifiedMark({ verified }: { verified: boolean }) {
   if (!verified) return null;
   return (
-    <svg viewBox="0 0 16 16" className="size-3.5 shrink-0 text-fg" role="img" aria-label="Verified">
+    <svg viewBox="0 0 16 16" className="size-3.5 shrink-0 text-accent" role="img" aria-label="Verified">
       <path fill="currentColor" d="M8 0l1.9 1.4 2.3-.2.8 2.2 2 1.2-.6 2.3.6 2.3-2 1.2-.8 2.2-2.3-.2L8 16l-1.9-1.4-2.3.2-.8-2.2-2-1.2.6-2.3L1 6.8l2-1.2.8-2.2 2.3.2z" />
       <path fill="none" stroke="var(--surface)" strokeWidth="1.6" d="M5 8.2l2 2 4-4.2" />
     </svg>

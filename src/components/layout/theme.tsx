@@ -2,8 +2,8 @@
 import { Moon, Sun } from "lucide-react";
 import { useSyncExternalStore } from "react";
 
-/** Inline script: dark (black) is the default; light only if the user chose it. Runs before first paint. */
-export const themeScript = `(function(){try{document.documentElement.classList.toggle('dark',localStorage.getItem('theme')!=='light')}catch(e){}})()`;
+/** Inline script: light is the default; dark only if the user chose it. Runs before first paint. */
+export const themeScript = `(function(){try{document.documentElement.classList.toggle('dark',localStorage.getItem('theme')==='dark')}catch(e){}})()`;
 
 function subscribe(onChange: () => void) {
   const obs = new MutationObserver(onChange);

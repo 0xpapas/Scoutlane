@@ -1,28 +1,25 @@
 import { Suspense } from "react";
-import { Container, PageHeader } from "@/components/layout/site-header";
-import { CampaignList } from "@/components/marketplace/campaign-list";
+import { BountyBrowser } from "@/components/marketplace/bounty-browser";
 import { PageSkeleton } from "@/components/ui/misc";
 import { brand } from "@/config/brand";
 import { listActiveCampaigns } from "@/server/queries";
 
-export const metadata = { title: "Campaigns" };
+export const metadata = { title: `Explore ${brand.listingTermPlural}` };
 
 export default function CampaignsPage() {
   return (
-    <Container>
-      <PageHeader
-        title="Campaigns"
-        description={`Companies looking for warm introductions. Rewards are paid to ${brand.scoutTermPlural.toLowerCase()} only after a qualified meeting is verified.`}
-      />
-      <div className="mt-5">
-        <Suspense fallback={<PageSkeleton />}>
-          <List />
-        </Suspense>
+    <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-20 pt-12 sm:px-6">
+      <h1 className="text-[32px] font-semibold tracking-tight">Explore {brand.listingTermPlural}</h1>
+      <p className="mt-2 max-w-2xl text-[15px] text-fg-muted">
+        Companies looking for warm introductions. You&apos;re rewarded only after a qualified meeting takes place and is verified.
+      </p>
+      <div className="mt-8">
+        <Suspense fallback={<PageSkeleton />}><List /></Suspense>
       </div>
-    </Container>
+    </main>
   );
 }
 
 async function List() {
-  return <CampaignList campaigns={await listActiveCampaigns()} />;
+  return <BountyBrowser campaigns={await listActiveCampaigns()} title={`All ${brand.listingTermPlural}`} note="Example listings" />;
 }
