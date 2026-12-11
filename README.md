@@ -2,7 +2,7 @@
 
 > Working name. **Your network is your advantage.** A B2B warm-introduction marketplace: companies publish campaigns describing the customers they want to meet; verified independent professionals ("Scouts") introduce decision-makers they genuinely know; companies pay a fixed reward only for qualified meetings that actually happen.
 
-**Status:** Milestone 1.5 (pivot from the earlier recruiting prototype). Every page is built and the full journey is clickable on fictional data held in memory; the database schema, security policies and business rules are implemented and tested. Sign-in and persistence connect in Milestone 2. **Payments are simulated. No real money moves.**
+**Status:** Milestone 1.5. Every page is built and the full journey is clickable on fictional data held in memory; the database schema, security policies and business rules are implemented and tested. Sign-in and persistence connect in Milestone 2. **Payments are simulated. No real money moves.**
 
 ## Quick start
 
